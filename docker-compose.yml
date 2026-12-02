@@ -37,6 +37,7 @@ services:
       ADMIN_DB_URL: ${ADMIN_DB_URL}
       AUDIT_DB_URL: ${AUDIT_DB_URL}
       JWT_SECRET: ${JWT_SECRET}
+      ROUTE_PLANNER_URL: http://route-planner:8000
       NODE_ENV: production
     networks:
       - epfl_private_network

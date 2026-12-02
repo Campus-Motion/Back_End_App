@@ -14,6 +14,7 @@ import { CommentsModule } from './comments/comments.module';
 import { LikesModule } from './likes/likes.module';
 import { HealthModule } from './health/health.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { RoutesModule } from './routes/routes.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     HealthModule,
     CommentsModule,
     NotificationsModule,
+    RoutesModule,
     AdminModule,
     ConfigModule.forRoot({ isGlobal: true }),
   ],
