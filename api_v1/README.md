@@ -109,7 +109,9 @@ No new database tables or migrations are needed.
 
 The Compose `heatmap` service pulls the published `ghcr.io/campus-motion/trail-parcours:latest`
 image built by `Campus-Motion/Trail-parcours`, is reachable only on the
-private Compose network, and does not publish port 3041. Deploy with:
+private Compose network, and does not publish port 3041. Because the image is
+private on GHCR, run `docker login ghcr.io` (using a token with `read:packages`)
+before starting Compose locally:
 
 ```sh
 docker compose up -d --pull always heatmap api-server
