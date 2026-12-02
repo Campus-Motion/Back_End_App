@@ -63,7 +63,7 @@ It is deployed by `.github/workflows/deploy.yml` (every push to `main`) through 
 
 5. At Hostinger, add an A record `api.staging` pointing to the staging VM.
 
-The first push to `main` (or a re-run of the last Deploy run) then starts the API.
+The first push to `main` (or a re-run of the last Deploy run) then starts the API. Note that `heatmap` pulls the private `ghcr.io/campus-motion/trail-parcours:latest` image, so the `github-deploy` user on the staging VM must have `read:packages` access to that package on GHCR.
 
 ## Test accounts
 
