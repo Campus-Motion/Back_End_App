@@ -606,6 +606,30 @@ Get the GPS route of an activity.
 
 ---
 
+### Routes
+
+#### `POST /routes/generate`
+
+Generate up to three running loops around Lausanne for a distance and a difficulty.
+
+- **Access:** Authenticated
+- **Body:** _`start` is optional; without it the loops start inside EPFL_
+
+```json
+{
+  "distance_km": 5,
+  "difficulty": "moderate",
+  "start": { "latitude": 46.5191, "longitude": 6.5668 }
+}
+```
+
+- **Validation:** `distance_km` 1 to 12; `difficulty` is `easy`, `moderate` or `hard`
+- **Returns:** `200` — `{ "data": [ ...routes ] }`. Each route has `id`, `length_km`, `gain_m`, `loss_m`, `mean_difficulty`, `max_grade_pct`, `overlap_pct`, `busy_road_pct`, `path` (list of `[latitude, longitude]`) and `difficulty` (one value per step of `path`, from 0 to 1). The list is empty when the start is outside the covered area.
+- **Errors:** `400` invalid body, `503` planner busy or unavailable (retry shortly)
+- **Privacy:** the start location is used for this request only and is not stored or logged
+
+---
+
 ### Events
 
 #### `GET /events`
@@ -1319,3 +1343,4 @@ Delete a location. Will fail if the location is currently referenced by an event
 | `v1.0`  | 2026-03-26 | Initial release — auth, activities, events, news                            |
 | `v1.1`  | 2026-03-31 | Added social features: likes, comments, follows, notifications              |
 | `v1.2`  | 2026-04-01 | Added admin endpoints, photo uploads, query parameters, pagination envelope |
+| `v1.3`  | 2026-11-19 | Added `POST /routes/generate` (route planner service)                       |
