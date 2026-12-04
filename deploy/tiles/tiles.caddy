@@ -1,0 +1,21 @@
+# Caddy v2 site block for the Campus Motion tile server.
+# Generated automatically by Campus-Motion/deploy's add-site.sh under
+# /etc/caddy/sites/tiles.caddy.
+#
+# Production (/etc/caddy/sites/tiles.caddy on the production VM):
+#   - Replace 8102 with the host port allocated by add-site.sh.
+#   - Remove "tls internal" so Caddy issues a Let's Encrypt certificate.
+#
+# Staging (/etc/caddy/sites/tiles.caddy on the staging VM):
+#   - Use tiles.staging.campusmotion.ch and keep "tls internal".
+#
+# HTTP disk caching, 7-day Cache-Control, web CORS headers and per-IP rate
+# limiting are handled by the tiles-cache (nginx) container behind this proxy,
+# so stock Caddy requires no extra plugins.
+
+tiles.campusmotion.ch {
+    # Uncomment on staging only (EPFL intranet):
+    # tls internal
+
+    reverse_proxy 127.0.0.1:8102
+}
