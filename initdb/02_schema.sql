@@ -405,7 +405,7 @@ CREATE INDEX idx_activities_user_id        ON activities (user_id);
 CREATE INDEX idx_activities_event_id       ON activities (event_id);
 CREATE INDEX idx_activities_is_public      ON activities (is_public);
 CREATE INDEX idx_health_data_user_id       ON health_data (user_id);
-CREATE INDEX idx_activity_waypoints_act_id ON activity_waypoints (activity_id);
+CREATE INDEX idx_activity_waypoints_act_seq ON activity_waypoints (activity_id, sequence_order);
 CREATE INDEX idx_events_user_id            ON events (user_id);
 CREATE INDEX idx_news_author_id            ON news (author_id);
 CREATE INDEX idx_news_is_published         ON news (is_published);
@@ -506,6 +506,54 @@ CREATE POLICY activities_update ON activities
 CREATE POLICY activities_delete ON activities
     FOR DELETE TO api_role
     USING (user_id = NULLIF(current_setting('app.current_user_id', true), '')::integer);
+
+
+
+-- activity_waypoints: own or public parent activity for SELECT; own parent activity only for writes
+ALTER TABLE activity_waypoints ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY activity_waypoints_select ON activity_waypoints
+    FOR SELECT TO api_role
+    USING (
+        activity_id IN (
+            SELECT id FROM activities
+            WHERE is_public = TRUE
+               OR user_id = NULLIF(current_setting('app.current_user_id', true), '')::integer
+        )
+    );
+
+CREATE POLICY activity_waypoints_insert ON activity_waypoints
+    FOR INSERT TO api_role
+    WITH CHECK (
+        activity_id IN (
+            SELECT id FROM activities
+            WHERE user_id = NULLIF(current_setting('app.current_user_id', true), '')::integer
+        )
+    );
+
+CREATE POLICY activity_waypoints_update ON activity_waypoints
+    FOR UPDATE TO api_role
+    USING (
+        activity_id IN (
+            SELECT id FROM activities
+            WHERE user_id = NULLIF(current_setting('app.current_user_id', true), '')::integer
+        )
+    )
+    WITH CHECK (
+        activity_id IN (
+            SELECT id FROM activities
+            WHERE user_id = NULLIF(current_setting('app.current_user_id', true), '')::integer
+        )
+    );
+
+CREATE POLICY activity_waypoints_delete ON activity_waypoints
+    FOR DELETE TO api_role
+    USING (
+        activity_id IN (
+            SELECT id FROM activities
+            WHERE user_id = NULLIF(current_setting('app.current_user_id', true), '')::integer
+        )
+    );
 
 
 
