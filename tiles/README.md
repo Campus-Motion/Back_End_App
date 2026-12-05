@@ -29,12 +29,14 @@ Keeping HTTP caching and rate limiting in `tiles-cache` means the VMs continue u
 Never run Planetiler on the staging or production VM (it needs 6-8 GB of RAM during generation). Run it on a developer laptop or CI runner instead:
 
 ```bash
-# Full Alps extract (Switzerland + neighboring Alpine regions, ~4-8 GB output):
+# Full Switzerland + Alps extract (merges Geofabrik switzerland + alps, ~1.9 GB output):
 ./tiles/build-mbtiles.sh alps
 
-# Smaller Switzerland-only extract (~1 GB output, convenient for local dev or a small staging disk):
+# Smaller Switzerland-only extract (~370 MB output, convenient for local dev):
 ./tiles/build-mbtiles.sh switzerland
 ```
+
+Why `alps` merges `switzerland-latest.osm.pbf` and `alps-latest.osm.pbf`: Geofabrik's `europe/alps` polygon follows the high-Alpine range and excludes parts of the Swiss Plateau (including EPFL/Lausanne, Bern, Zurich and Basel). Merging both extracts with `osmium merge` guarantees 100% coverage of Switzerland plus neighboring Alpine regions.
 
 Both commands write the resulting archive to `tiles/data/alps.mbtiles`, which is gitignored. Never commit `.mbtiles` or `.osm.pbf` files to Git.
 
