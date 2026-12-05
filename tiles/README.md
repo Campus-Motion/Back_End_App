@@ -140,7 +140,7 @@ Regenerate `alps.mbtiles` off-server with `./tiles/build-mbtiles.sh alps`, then 
 # On your machine:
 scp tiles/data/alps.mbtiles <user>@<vm-host>:/tmp/alps.mbtiles.new
 
-# On the VM, as root:
+# On the staging VM (Campus-Motion/deploy + Caddy), as root:
 cd /srv/sites/tiles
 chown github-deploy:github-deploy /tmp/alps.mbtiles.new
 chmod 644 /tmp/alps.mbtiles.new
@@ -148,6 +148,8 @@ mv -f /tmp/alps.mbtiles.new data/alps.mbtiles
 sudo -u github-deploy docker compose restart tileserver
 sudo -u github-deploy docker compose exec tiles-cache sh -c 'rm -rf /var/cache/nginx/tiles/*'
 ```
+
+> **Note (current production VM `83.228.197.205`):** Until production is migrated to `Campus-Motion/deploy` and Caddy, Docker runs via Ubuntu Snap (which restricts bind mounts to `/home`), so the stack lives in `/home/ubuntu/tiles` behind host Nginx (`/etc/nginx/sites-available/tiles`) and Certbot. Use `/home/ubuntu/tiles` and `sudo docker compose ...` (with `chown ubuntu:ubuntu`) instead of `/srv/sites/tiles` and `sudo -u github-deploy` when refreshing production.
 
 ## Attribution
 
