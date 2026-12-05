@@ -1,0 +1,9 @@
+data/
+build/
+*.mbtiles
+*.mbtiles.new
+*.osm.pbf
+*.pmtiles
+README.md
+nginx.conf
+build-mbtiles.sh
