@@ -85,7 +85,7 @@ Create a new user account.
 { "message": "User registered successfully", "userId": 5 }
 ```
 
-- **Rules:** `username` non-empty, `email` a valid address, `password` at least 8 characters. No other fields are allowed.
+- **Rules:** `username` 3 to 30 characters, only letters, digits, `.` and `_`; `email` a valid address of at most 254 characters; `password` 8 to 128 characters. No other fields are allowed.
 - **Errors:** `400` if a field is missing or invalid (`message` is one string naming each problem, e.g. `"email must be an email. password must be at least 8 characters"`; this holds for all `/auth` routes, other endpoints return an array), `409` if the email or username is already in use
 
 ---
@@ -107,7 +107,8 @@ Authenticate and receive a JWT.
 { "access_token": "eyJhbGci..." }
 ```
 
-- **Errors:** `400` if `email` or `password` is missing or empty (`message` is one string), `401` if credentials are invalid
+- **Rules:** `email` at most 254 characters, `password` at most 128 characters. No format rule, so accounts created before the register rules can still sign in.
+- **Errors:** `400` if `email` or `password` is missing, empty or too long (`message` is one string), `401` if credentials are invalid
 
 ---
 
@@ -131,7 +132,7 @@ Change the password of the current user.
 { "message": "Password updated successfully" }
 ```
 
-- **Rules:** `current_password` non-empty, `new_password` at least 8 characters (same rule as register). No other fields are allowed.
+- **Rules:** `current_password` non-empty and at most 128 characters, `new_password` 8 to 128 characters (same rule as register). No other fields are allowed.
 - **Errors:** `400` if a field is missing or invalid (`message` is one string), `401` if the token or the current password is invalid
 
 ---
@@ -260,7 +261,9 @@ Update the current user's profile.
 { "username": "flavien_v2", "email": "new@epfl.ch" }
 ```
 
+- **Rules:** a changed `username` follows the register rules (3 to 30 characters, letters, digits, `.` and `_`); sending the current username unchanged is always accepted, even if it predates those rules. `username` at most 50 characters in any case, `email` a valid address of at most 254 characters.
 - **Returns:** `200` — updated user object
+- **Errors:** `400` if a field is invalid or a changed username breaks the rules, `409` if the username or email is taken
 
 ---
 

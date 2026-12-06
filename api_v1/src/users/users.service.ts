@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Inject,
@@ -8,6 +9,10 @@ import {
 import type { Sql } from 'postgres';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { AuditContext } from '../auth/auth.service';
+import {
+  USERNAME_PATTERN,
+  USERNAME_RULE_MESSAGE,
+} from '../auth/dto/register.dto';
 import { UpdatePreferencesDto } from './dto/update-preference.dto';
 import { QueryEventDto } from '../events/dto/query-event.dto';
 
@@ -131,11 +136,20 @@ export class UsersService {
   }
 
   async updateMe(userId: number, dto: UpdateUserDto) {
-    if (dto.username) {
-      const [conflict] = await this.apiDb`
-        SELECT id FROM users WHERE username = ${dto.username} AND id <> ${userId}
+    if (dto.username !== undefined) {
+      const [current] = await this.apiDb`
+        SELECT username FROM users WHERE id = ${userId}
       `;
-      if (conflict) throw new ConflictException('Username already taken');
+      // An unchanged username is accepted even if it predates the rules.
+      if (dto.username !== current?.username) {
+        if (!USERNAME_PATTERN.test(dto.username)) {
+          throw new BadRequestException(USERNAME_RULE_MESSAGE);
+        }
+        const [conflict] = await this.apiDb`
+          SELECT id FROM users WHERE username = ${dto.username} AND id <> ${userId}
+        `;
+        if (conflict) throw new ConflictException('Username already taken');
+      }
     }
 
     if (dto.email) {

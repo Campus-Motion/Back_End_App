@@ -125,4 +125,17 @@ describe('auth validation errors', () => {
       ),
     ).toBe(true);
   });
+
+  it('rejects an oversized login password before the service hashes it', async () => {
+    authService.login.mockClear();
+    const res = await request(server)
+      .post('/auth/login')
+      .send({ email: 'alice@epfl.ch', password: 'p'.repeat(129) })
+      .expect(400);
+    expect((res.body as ErrorBody).message).toContain(
+      'password must be shorter than or equal to 128 characters',
+    );
+    // AuthService.login is where Argon2 runs; it is never called.
+    expect(authService.login).not.toHaveBeenCalled();
+  });
 });
