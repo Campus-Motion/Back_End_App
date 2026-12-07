@@ -1,5 +1,9 @@
 import { ArgumentMetadata, ValidationPipe } from '@nestjs/common';
-import { CreateActivityDto } from '../../src/activities/dto/create-activities.dto';
+import {
+  CreateActivityDto,
+  MAX_ACTIVITY_DISTANCE_KM,
+  MAX_ACTIVITY_DURATION_MINUTES,
+} from '../../src/activities/dto/create-activities.dto';
 import { UpdateActivityDto } from '../../src/activities/dto/update-activity.dto';
 import { CreateEventDto } from '../../src/events/dto/create-event.dto';
 import { UpdateEventDto } from '../../src/events/dto/update-event.dto';
@@ -87,6 +91,36 @@ describe('activity DTOs duration, distance_km and cycle type', () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  it('enforces upper bounds on duration and distance_km on create', async () => {
+    await expect(
+      validate(CreateActivityDto, {
+        title: 'Max Valid',
+        type: 'cycle',
+        duration: MAX_ACTIVITY_DURATION_MINUTES,
+        distance_km: MAX_ACTIVITY_DISTANCE_KM,
+      }),
+    ).resolves.toMatchObject({
+      duration: MAX_ACTIVITY_DURATION_MINUTES,
+      distance_km: MAX_ACTIVITY_DISTANCE_KM,
+    });
+
+    await expect(
+      validate(CreateActivityDto, {
+        title: 'Overflow Duration',
+        type: 'run',
+        duration: MAX_ACTIVITY_DURATION_MINUTES + 1,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      validate(CreateActivityDto, {
+        title: 'Overflow Distance',
+        type: 'cycle',
+        distance_km: MAX_ACTIVITY_DISTANCE_KM + 0.001,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
   it('rejects legacy bike type and unknown fields on create', async () => {
     await expect(
       validate(CreateActivityDto, {
@@ -143,6 +177,18 @@ describe('activity DTOs duration, distance_km and cycle type', () => {
 
     await expect(
       validate(UpdateActivityDto, { distance_km: -0.1 }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      validate(UpdateActivityDto, {
+        duration: MAX_ACTIVITY_DURATION_MINUTES + 1,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      validate(UpdateActivityDto, {
+        distance_km: MAX_ACTIVITY_DISTANCE_KM + 1,
+      }),
     ).rejects.toMatchObject({ status: 400 });
   });
 

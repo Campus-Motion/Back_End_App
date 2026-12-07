@@ -508,7 +508,7 @@ Create a new activity for the current user.
 }
 ```
 
-- **Optional fields:** `body`, `duration` (number >= `0`, in minutes), `distance_km` (number >= `0`, in kilometres), `is_public` (defaults to `false`), `event_id`
+- **Optional fields:** `body`, `duration` (number `0`–`525600`, in minutes), `distance_km` (number `0`–`100000`, in kilometres), `is_public` (defaults to `false`), `event_id`
 - **Types available:** `run` `walk` `cycle` `hike` `swim` `triathlon` `street_workout` `fitness_trail` `climbing` `volleyball` `basketball` `soccer` `badminton` `tennis` `golf` `other`
 - **Returns:** `201` — created activity object (`duration` and `distance_km` are `null` when omitted)
 
@@ -531,7 +531,7 @@ Update an existing activity.
 }
 ```
 
-- **Field rules:** `duration` (number >= `0`, in minutes), `distance_km` (number >= `0`, in kilometres), `type` (same `activity_type` values as `POST /activities`)
+- **Field rules:** `duration` (number `0`–`525600`, in minutes), `distance_km` (number `0`–`100000`, in kilometres), `type` (same `activity_type` values as `POST /activities`)
 - **Returns:** `200` — updated activity object
 - **Errors:** `403` if not owner, `404` if not found or private activity owned by another user
 

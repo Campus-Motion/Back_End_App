@@ -10,26 +10,64 @@ interface RecordedQuery {
   values: unknown[];
 }
 
+interface SqlFragment {
+  __fragment: true;
+  text: string;
+  values: unknown[];
+  then: PromiseLike<unknown[]>['then'];
+}
+
+function isSqlFragment(value: unknown): value is SqlFragment {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    '__fragment' in value &&
+    (value as SqlFragment).__fragment === true
+  );
+}
+
 function createMockDb(responses: unknown[][]) {
   const queries: RecordedQuery[] = [];
   let responseIndex = 0;
 
-  const sqlTag = (strings: TemplateStringsArray, ...values: unknown[]) => {
-    const text = strings.join('?').replace(/\s+/g, ' ').trim();
-    // Nested fragments (e.g. sql`AND type = ${type}` or sql``) don't execute standalone.
-    if (text === '' || text.startsWith('AND ') || text.startsWith('OR ')) {
-      return { __fragment: text, values };
+  const sqlTag = (
+    strings: TemplateStringsArray,
+    ...rawValues: unknown[]
+  ): SqlFragment => {
+    let text = strings[0];
+    const values: unknown[] = [];
+
+    for (let i = 0; i < rawValues.length; i++) {
+      const val = rawValues[i];
+      if (isSqlFragment(val)) {
+        text += val.text;
+        values.push(...val.values);
+      } else {
+        text += '?';
+        values.push(val);
+      }
+      text += strings[i + 1];
     }
-    queries.push({ text, values });
-    const next = responses[responseIndex++] ?? [];
-    return Promise.resolve(next);
+
+    const normalizedText = text.replace(/\s+/g, ' ').trim();
+
+    return {
+      __fragment: true,
+      text: normalizedText,
+      values,
+      then(onFulfilled, onRejected) {
+        queries.push({ text: normalizedText, values });
+        const next = responses[responseIndex++] ?? [];
+        return Promise.resolve(next).then(onFulfilled, onRejected);
+      },
+    };
   };
 
-  const apiDb = {
+  const apiDb = Object.assign(sqlTag, {
     begin: jest.fn((cb: (sql: typeof sqlTag) => Promise<unknown>) =>
       cb(sqlTag),
     ),
-  };
+  });
 
   return {
     apiDb: apiDb as unknown as postgres.Sql,
@@ -176,7 +214,7 @@ describe('ActivitiesService', () => {
   });
 
   it('returns numeric duration and distance_km on findAll and findOne', async () => {
-    const { apiDb, adminDb } = createMockDb([
+    const { apiDb, adminDb, queries } = createMockDb([
       [], // findAll set_config
       [
         makeRow({ id: 1, duration: '30.5', distance_km: '10.000' }),
@@ -194,10 +232,22 @@ describe('ActivitiesService', () => {
     expect(list.data[0].distance_km).toBe(10);
     expect(list.data[1].duration).toBeNull();
     expect(list.data[1].distance_km).toBeNull();
+    expect(queries[1].text).toContain(
+      '(EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration',
+    );
+    expect(queries[1].text).toContain(
+      'distance_km::double precision AS distance_km',
+    );
 
     const single = await service.findOne(5, 1);
     expect(single.duration).toBe(30.5);
     expect(single.distance_km).toBe(10);
+    expect(queries[4].text).toContain(
+      '(EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration',
+    );
+    expect(queries[4].text).toContain(
+      'distance_km::double precision AS distance_km',
+    );
   });
 
   it('throws NotFoundException when findOne does not find an activity', async () => {

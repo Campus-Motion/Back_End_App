@@ -37,6 +37,22 @@ export class ActivitiesService {
     @Inject('ADMIN_DB') private readonly admin_db: postgres.Sql<{}>,
   ) {}
 
+  private activityColumns() {
+    return this.api_db`
+      id,
+      title,
+      body,
+      type,
+      user_id,
+      event_id,
+      is_public,
+      created_at,
+      updated_at,
+      (EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration,
+      distance_km::double precision AS distance_km
+    `;
+  }
+
   private formatActivity(row: ActivityRow): ActivityResponse {
     return {
       ...row,
@@ -63,18 +79,7 @@ export class ActivitiesService {
 
       // Dynamic query building for filters
       const activities: ActivityRow[] = await sql`
-        SELECT
-          id,
-          title,
-          body,
-          type,
-          user_id,
-          event_id,
-          is_public,
-          created_at,
-          updated_at,
-          (EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration,
-          distance_km::double precision AS distance_km
+        SELECT ${this.activityColumns()}
         FROM activities
         WHERE 1=1
         ${type ? sql`AND type = ${type}` : sql``}
@@ -107,18 +112,7 @@ export class ActivitiesService {
     return this.api_db.begin(async (sql: any) => {
       await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
       const [activity]: ActivityRow[] = await sql`
-        SELECT
-          id,
-          title,
-          body,
-          type,
-          user_id,
-          event_id,
-          is_public,
-          created_at,
-          updated_at,
-          (EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration,
-          distance_km::double precision AS distance_km
+        SELECT ${this.activityColumns()}
         FROM activities
         WHERE id = ${id}
       `;
@@ -156,18 +150,7 @@ export class ActivitiesService {
           ${dto.duration ?? null}::double precision * INTERVAL '1 minute',
           ${dto.distance_km ?? null}
         )
-        RETURNING
-          id,
-          title,
-          body,
-          type,
-          user_id,
-          event_id,
-          is_public,
-          created_at,
-          updated_at,
-          (EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration,
-          distance_km::double precision AS distance_km
+        RETURNING ${this.activityColumns()}
       `;
       return this.formatActivity(activity);
     });
@@ -198,18 +181,7 @@ export class ActivitiesService {
           distance_km = COALESCE(${updates.distance_km ?? null}, distance_km),
           updated_at = NOW()
         WHERE id = ${id}
-        RETURNING
-          id,
-          title,
-          body,
-          type,
-          user_id,
-          event_id,
-          is_public,
-          created_at,
-          updated_at,
-          (EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration,
-          distance_km::double precision AS distance_km
+        RETURNING ${this.activityColumns()}
       `;
       return this.formatActivity(updatedActivity);
     });
