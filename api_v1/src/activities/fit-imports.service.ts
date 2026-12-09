@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import postgres from 'postgres';
 import {
   ActivityRow,
+  MAX_WAYPOINT_ALTITUDE_M,
   computeWaypointSummaryMetrics,
   formatActivityRow,
 } from './activity-metrics';
@@ -79,7 +80,8 @@ function isPoint(value: unknown): value is GpsPoint {
     (point.altitude_m === undefined ||
       point.altitude_m === null ||
       (typeof point.altitude_m === 'number' &&
-        Number.isFinite(point.altitude_m))) &&
+        Number.isFinite(point.altitude_m) &&
+        Math.abs(point.altitude_m) <= MAX_WAYPOINT_ALTITUDE_M)) &&
     typeof point.recorded_at === 'string' &&
     /(Z|[+-]\d{2}:\d{2})$/.test(point.recorded_at) &&
     Number.isFinite(Date.parse(point.recorded_at))

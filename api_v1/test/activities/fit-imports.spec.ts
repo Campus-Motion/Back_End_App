@@ -190,6 +190,9 @@ describe('FIT imports service', () => {
       { waypoints: [point] },
       { waypoints: [point, { ...point, latitude: 89 }] },
       { waypoints: [point, { ...point, altitude_m: 'invalid' }] },
+      { waypoints: [point, { ...point, altitude_m: 100000 }] },
+      { waypoints: [point, { ...point, altitude_m: -100000 }] },
+      { waypoints: [point, { ...point, altitude_m: 99999.999 }] },
     ]) {
       fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(value)));
       await expect(service.importActivity(42, file)).rejects.toMatchObject({

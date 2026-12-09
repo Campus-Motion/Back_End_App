@@ -237,11 +237,26 @@ export class ActivitiesService {
       sequence_order: number;
     }[],
   ) {
-    return this.api_db.begin(async (sql: any) => {
+    return this.api_db.begin(async (transaction) => {
+      const sql = transaction as unknown as postgres.Sql;
       await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
 
-      const [activity] = await sql`
-      SELECT id, user_id FROM activities WHERE id = ${activityId}
+      const [activity] = await sql<
+        {
+          id: number;
+          user_id: number;
+          duration: number | string | null;
+          distance_km: number | string | null;
+        }[]
+      >`
+      SELECT
+        id,
+        user_id,
+        (EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration,
+        distance_km::double precision AS distance_km
+      FROM activities
+      WHERE id = ${activityId}
+      FOR UPDATE
     `;
       if (!activity)
         throw new NotFoundException(
@@ -265,19 +280,53 @@ export class ActivitiesService {
         sequence_order: wp.sequence_order,
       }));
 
-      const inserted = await sql`
+      const inserted = await sql<({ id: number } & MetricWaypoint)[]>`
       INSERT INTO activity_waypoints ${sql(rows)}
       RETURNING *
     `;
 
-      const allWaypoints: MetricWaypoint[] = await sql`
-      SELECT latitude, longitude, altitude_m, recorded_at, sequence_order
+      const allWaypoints = await sql<({ id: number } & MetricWaypoint)[]>`
+      SELECT id, latitude, longitude, altitude_m, recorded_at, sequence_order
       FROM activity_waypoints
       WHERE activity_id = ${activityId}
       ORDER BY sequence_order ASC, recorded_at ASC
     `;
 
       const metrics = computeWaypointSummaryMetrics(allWaypoints);
+      const insertedIds = new Set(inserted.map((row) => row.id));
+      const previousWaypoints = allWaypoints.filter(
+        (wp) => !insertedIds.has(wp.id),
+      );
+      const existingDuration =
+        activity.duration !== null && activity.duration !== undefined
+          ? Number(activity.duration)
+          : null;
+      const existingDistance =
+        activity.distance_km !== null && activity.distance_km !== undefined
+          ? Number(activity.distance_km)
+          : null;
+
+      let shouldUpdateDuration = existingDuration === null;
+      let shouldUpdateDistance = existingDistance === null;
+      if (previousWaypoints.length > 0) {
+        const prevMetrics = computeWaypointSummaryMetrics(previousWaypoints);
+        if (
+          !shouldUpdateDuration &&
+          existingDuration !== null &&
+          prevMetrics.duration_minutes !== null &&
+          Math.abs(existingDuration - prevMetrics.duration_minutes) < 0.002
+        ) {
+          shouldUpdateDuration = true;
+        }
+        if (
+          !shouldUpdateDistance &&
+          existingDistance !== null &&
+          prevMetrics.distance_km !== null &&
+          Math.abs(existingDistance - prevMetrics.distance_km) < 0.002
+        ) {
+          shouldUpdateDistance = true;
+        }
+      }
 
       await sql`
       UPDATE activities
@@ -285,11 +334,14 @@ export class ActivitiesService {
         waypoint_count = ${metrics.waypoint_count},
         elevation_gain_m = ${metrics.elevation_gain_m},
         elevation_loss_m = ${metrics.elevation_loss_m},
-        duration = COALESCE(
-          duration,
-          ${metrics.duration_minutes}::double precision * INTERVAL '1 minute'
-        ),
-        distance_km = COALESCE(distance_km, ${metrics.distance_km}),
+        duration = ${
+          shouldUpdateDuration
+            ? sql`${metrics.duration_minutes}::double precision * INTERVAL '1 minute'`
+            : sql`duration`
+        },
+        distance_km = ${
+          shouldUpdateDistance ? sql`${metrics.distance_km}` : sql`distance_km`
+        },
         updated_at = NOW()
       WHERE id = ${activityId}
     `;

@@ -56,6 +56,8 @@ export interface WaypointSummaryMetrics {
 }
 
 const EARTH_RADIUS_KM = 6371.0;
+export const MAX_WAYPOINT_ALTITUDE_M = 99999.99;
+export const MAX_PG_INT32 = 2147483647;
 
 function toFiniteNumber(
   value: number | string | null | undefined,
@@ -204,7 +206,13 @@ export function computeWaypointSummaryMetrics(
     started_at: startedAt,
     duration_minutes: durationMinutes,
     distance_km: distanceKm,
-    elevation_gain_m: validAltitudes >= 2 ? Math.round(elevationGain) : null,
-    elevation_loss_m: validAltitudes >= 2 ? Math.round(elevationLoss) : null,
+    elevation_gain_m:
+      validAltitudes >= 2
+        ? Math.min(MAX_PG_INT32, Math.max(0, Math.round(elevationGain)))
+        : null,
+    elevation_loss_m:
+      validAltitudes >= 2
+        ? Math.min(MAX_PG_INT32, Math.max(0, Math.round(elevationLoss)))
+        : null,
   };
 }

@@ -38,7 +38,7 @@ export class CreateActivityDto {
   event_id?: number;
 
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   started_at?: string;
 
   @IsOptional()

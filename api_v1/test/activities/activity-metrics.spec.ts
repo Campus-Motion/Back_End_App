@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
+  MAX_PG_INT32,
   computeWaypointSummaryMetrics,
   formatActivityRow,
 } from '../../src/activities/activity-metrics';
@@ -126,22 +127,35 @@ describe('computeWaypointSummaryMetrics', () => {
     expect(sparseAltitude.elevation_loss_m).toBe(0);
   });
 
-  it('clamps extreme duration and distance to DTO bounds', () => {
+  it('clamps extreme duration, distance and elevation totals to PostgreSQL bounds', () => {
     const metrics = computeWaypointSummaryMetrics([
       {
         latitude: 0,
         longitude: 0,
+        altitude_m: 0,
         recorded_at: '2020-01-01T00:00:00Z',
+        sequence_order: 1,
       },
       {
         latitude: 0,
         longitude: 180,
+        altitude_m: 3_000_000_000,
         recorded_at: '2025-01-01T00:00:00Z',
+        sequence_order: 2,
+      },
+      {
+        latitude: 0,
+        longitude: 0,
+        altitude_m: 0,
+        recorded_at: '2025-01-01T01:00:00Z',
+        sequence_order: 3,
       },
     ]);
 
     expect(metrics.duration_minutes).toBe(MAX_ACTIVITY_DURATION_MINUTES);
     expect(metrics.distance_km).toBeLessThanOrEqual(MAX_ACTIVITY_DISTANCE_KM);
+    expect(metrics.elevation_gain_m).toBe(MAX_PG_INT32);
+    expect(metrics.elevation_loss_m).toBe(MAX_PG_INT32);
   });
 
   it('formats numeric activity summary columns consistently', () => {

@@ -4,6 +4,7 @@ import {
   MAX_ACTIVITY_DISTANCE_KM,
   MAX_ACTIVITY_DURATION_MINUTES,
 } from '../../src/activities/dto/create-activities.dto';
+import { CreateWaypointsDto } from '../../src/activities/dto/create-waypoint.dto';
 import { UpdateActivityDto } from '../../src/activities/dto/update-activity.dto';
 import { CreateEventDto } from '../../src/events/dto/create-event.dto';
 import { UpdateEventDto } from '../../src/events/dto/update-event.dto';
@@ -146,9 +147,31 @@ describe('activity DTOs duration, distance_km and cycle type', () => {
 
     await expect(
       validate(CreateActivityDto, {
+        title: 'Impossible Calendar Date',
+        type: 'run',
+        started_at: '2026-02-30T10:00:00Z',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      validate(CreateActivityDto, {
         title: 'Bad Source',
         type: 'run',
         source: 'strava',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      validate(CreateWaypointsDto, {
+        waypoints: [
+          {
+            latitude: 46.5191,
+            longitude: 6.5668,
+            altitude_m: 100000,
+            recorded_at: '2026-03-10T07:30:00Z',
+            sequence_order: 1,
+          },
+        ],
       }),
     ).rejects.toMatchObject({ status: 400 });
   });
