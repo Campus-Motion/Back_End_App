@@ -58,6 +58,9 @@ describe('personal heatmap', () => {
     await expect(service.personal(42)).resolves.toEqual(result);
     expect(queries[0].values).toEqual(['42']);
     expect(queries[1].text).toContain('a.user_id = ?');
+    expect(queries[1].text).toContain('a.waypoint_count >= 2');
+    expect(queries[1].text).toContain('ORDER BY a.started_at DESC, a.id DESC');
+    expect(queries[1].text).not.toContain('count(*)');
     expect(queries[1].values).toEqual([42]);
     expect(queries[1].text).toContain('LIMIT 20');
     expect(queries[1].text).toContain('LIMIT 100001');

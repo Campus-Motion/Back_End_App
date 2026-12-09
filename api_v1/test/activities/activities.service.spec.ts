@@ -26,14 +26,29 @@ function isSqlFragment(value: unknown): value is SqlFragment {
   );
 }
 
+function isTemplateStringsArray(value: unknown): value is TemplateStringsArray {
+  return Array.isArray(value) && 'raw' in value;
+}
+
 function createMockDb(responses: unknown[][]) {
   const queries: RecordedQuery[] = [];
   let responseIndex = 0;
 
   const sqlTag = (
-    strings: TemplateStringsArray,
+    first: TemplateStringsArray | object[],
     ...rawValues: unknown[]
   ): SqlFragment => {
+    if (!isTemplateStringsArray(first)) {
+      return {
+        __fragment: true,
+        text: '?',
+        values: [first],
+        then(onFulfilled, onRejected) {
+          return Promise.resolve([]).then(onFulfilled, onRejected);
+        },
+      };
+    }
+    const strings = first;
     let text = strings[0];
     const values: unknown[] = [];
 
@@ -85,19 +100,31 @@ function makeRow(overrides: Partial<ActivityRow> = {}): ActivityRow {
     user_id: 5,
     event_id: null,
     is_public: false,
+    started_at: '2026-11-26T08:00:00Z',
     created_at: '2026-11-26T08:00:00Z',
     updated_at: null,
     duration: null,
     distance_km: null,
+    elevation_gain_m: null,
+    elevation_loss_m: null,
+    waypoint_count: 0,
+    source: 'manual',
     ...overrides,
   };
 }
 
 describe('ActivitiesService', () => {
-  it('creates an activity with duration and distance_km and returns numeric values', async () => {
+  it('creates an activity with duration, distance_km, started_at and source and returns numeric values', async () => {
     const { apiDb, adminDb, queries } = createMockDb([
       [], // set_config
-      [makeRow({ duration: '42.5', distance_km: '15.250' })], // INSERT RETURNING
+      [
+        makeRow({
+          started_at: '2026-11-25T07:15:00Z',
+          duration: '42.5',
+          distance_km: '15.250',
+          source: 'live',
+        }),
+      ], // INSERT RETURNING
     ]);
     const service = new ActivitiesService(apiDb, adminDb);
 
@@ -105,6 +132,8 @@ describe('ActivitiesService', () => {
       {
         title: 'Morning Cycle',
         type: 'cycle',
+        started_at: '2026-11-25T07:15:00Z',
+        source: 'live',
         duration: 42.5,
         distance_km: 15.25,
         is_public: false,
@@ -115,9 +144,14 @@ describe('ActivitiesService', () => {
     expect(created.duration).toBe(42.5);
     expect(created.distance_km).toBe(15.25);
     expect(created.type).toBe('cycle');
+    expect(created.started_at).toBe('2026-11-25T07:15:00Z');
+    expect(created.source).toBe('live');
+    expect(created.waypoint_count).toBe(0);
 
     const insertQuery = queries[1];
     expect(insertQuery.text).toContain('INSERT INTO activities');
+    expect(insertQuery.text).toContain('started_at');
+    expect(insertQuery.text).toContain('source');
     expect(insertQuery.text).toContain('duration');
     expect(insertQuery.text).toContain('distance_km');
     expect(insertQuery.values).toEqual([
@@ -127,12 +161,14 @@ describe('ActivitiesService', () => {
       null,
       false,
       null,
+      '2026-11-25T07:15:00Z',
+      'live',
       42.5,
       15.25,
     ]);
   });
 
-  it('creates an activity with null duration and distance_km when omitted', async () => {
+  it('defaults started_at to NOW(), source to manual and is_public to false when omitted', async () => {
     const { apiDb, adminDb, queries } = createMockDb([
       [],
       [makeRow({ type: 'run', duration: null, distance_km: null })],
@@ -146,6 +182,9 @@ describe('ActivitiesService', () => {
 
     expect(created.duration).toBeNull();
     expect(created.distance_km).toBeNull();
+    expect(created.source).toBe('manual');
+    expect(created.is_public).toBe(false);
+    expect(queries[1].text).toContain('COALESCE(?::timestamptz, NOW())');
     expect(queries[1].values).toEqual([
       'Legacy Run',
       'run',
@@ -153,6 +192,8 @@ describe('ActivitiesService', () => {
       null,
       false,
       null,
+      null,
+      'manual',
       null,
       null,
     ]);
@@ -255,5 +296,104 @@ describe('ActivitiesService', () => {
     const service = new ActivitiesService(apiDb, adminDb);
 
     await expect(service.findOne(5, 999)).rejects.toThrow(NotFoundException);
+  });
+
+  it('updates waypoint_count, elevation and unset duration/distance atomically in addWaypoints', async () => {
+    const insertedWaypoints = [
+      {
+        id: 1,
+        activity_id: 10,
+        latitude: 46.5191,
+        longitude: 6.5668,
+        altitude_m: 400,
+        recorded_at: '2026-11-26T08:00:00Z',
+        sequence_order: 1,
+      },
+      {
+        id: 2,
+        activity_id: 10,
+        latitude: 46.5291,
+        longitude: 6.5668,
+        altitude_m: 435.4,
+        recorded_at: '2026-11-26T08:10:00Z',
+        sequence_order: 2,
+      },
+      {
+        id: 3,
+        activity_id: 10,
+        latitude: 46.5291,
+        longitude: 6.5768,
+        altitude_m: 425.1,
+        recorded_at: '2026-11-26T08:20:00Z',
+        sequence_order: 3,
+      },
+    ];
+    const { apiDb, adminDb, queries } = createMockDb([
+      [], // set_config
+      [{ id: 10, user_id: 5 }], // ownership check
+      insertedWaypoints, // INSERT INTO activity_waypoints
+      insertedWaypoints, // SELECT all activity_waypoints
+      [], // UPDATE activities
+    ]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    const result = await service.addWaypoints(5, 10, [
+      {
+        latitude: 46.5191,
+        longitude: 6.5668,
+        altitude_m: 400,
+        recorded_at: '2026-11-26T08:00:00Z',
+        sequence_order: 1,
+      },
+      {
+        latitude: 46.5291,
+        longitude: 6.5668,
+        altitude_m: 435.4,
+        recorded_at: '2026-11-26T08:10:00Z',
+        sequence_order: 2,
+      },
+      {
+        latitude: 46.5291,
+        longitude: 6.5768,
+        altitude_m: 425.1,
+        recorded_at: '2026-11-26T08:20:00Z',
+        sequence_order: 3,
+      },
+    ]);
+
+    expect(result.inserted).toBe(3);
+    expect(result.waypoints).toEqual(insertedWaypoints);
+
+    const updateQuery = queries[4];
+    expect(updateQuery.text).toContain('UPDATE activities SET');
+    expect(updateQuery.text).toContain('waypoint_count = ?');
+    expect(updateQuery.text).toContain('elevation_gain_m = ?');
+    expect(updateQuery.text).toContain('elevation_loss_m = ?');
+    expect(updateQuery.text).toContain(
+      "duration = COALESCE( duration, ?::double precision * INTERVAL '1 minute' )",
+    );
+    expect(updateQuery.text).toContain(
+      'distance_km = COALESCE(distance_km, ?)',
+    );
+    expect(updateQuery.values[0]).toBe(3);
+    expect(updateQuery.values[1]).toBe(35);
+    expect(updateQuery.values[2]).toBe(10);
+    expect(updateQuery.values[3]).toBe(20);
+    expect(updateQuery.values[4]).toBeCloseTo(1.878, 2);
+    expect(updateQuery.values[5]).toBe(10);
+  });
+
+  it('returns early in addWaypoints when the waypoint list is empty', async () => {
+    const { apiDb, adminDb, queries } = createMockDb([
+      [], // set_config
+      [{ id: 10, user_id: 5 }], // ownership check
+    ]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    await expect(service.addWaypoints(5, 10, [])).resolves.toEqual({
+      inserted: 0,
+      waypoints: [],
+    });
+    expect(queries).toHaveLength(2);
   });
 });

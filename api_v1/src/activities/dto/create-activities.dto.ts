@@ -1,5 +1,6 @@
 import {
   IsBoolean,
+  IsDateString,
   IsEnum,
   IsNotEmpty,
   IsNumber,
@@ -13,6 +14,8 @@ import type { ActivityType } from '../../common/activity-types';
 
 export const MAX_ACTIVITY_DURATION_MINUTES = 525600;
 export const MAX_ACTIVITY_DISTANCE_KM = 100000;
+export const ACTIVITY_SOURCES = ['manual', 'live', 'fit_import'] as const;
+export type ActivitySource = (typeof ACTIVITY_SOURCES)[number];
 
 export class CreateActivityDto {
   @IsString()
@@ -33,6 +36,14 @@ export class CreateActivityDto {
   @IsOptional()
   @IsNumber()
   event_id?: number;
+
+  @IsOptional()
+  @IsDateString()
+  started_at?: string;
+
+  @IsOptional()
+  @IsEnum(ACTIVITY_SOURCES)
+  source?: ActivitySource;
 
   @IsOptional()
   @IsNumber()

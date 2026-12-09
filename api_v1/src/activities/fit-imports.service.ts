@@ -9,8 +9,18 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import postgres from 'postgres';
+import {
+  ActivityRow,
+  computeWaypointSummaryMetrics,
+  formatActivityRow,
+} from './activity-metrics';
 
-type GpsPoint = { latitude: number; longitude: number; recorded_at: string };
+type GpsPoint = {
+  latitude: number;
+  longitude: number;
+  altitude_m?: number | null;
+  recorded_at: string;
+};
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_POINTS = 100000;
 const MAX_DECODER_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -66,6 +76,10 @@ function isPoint(value: unknown): value is GpsPoint {
     typeof point.longitude === 'number' &&
     Number.isFinite(point.longitude) &&
     Math.abs(point.longitude) <= 180 &&
+    (point.altitude_m === undefined ||
+      point.altitude_m === null ||
+      (typeof point.altitude_m === 'number' &&
+        Number.isFinite(point.altitude_m))) &&
     typeof point.recorded_at === 'string' &&
     /(Z|[+-]\d{2}:\d{2})$/.test(point.recorded_at) &&
     Number.isFinite(Date.parse(point.recorded_at))
@@ -138,35 +152,74 @@ export class FitImportsService {
         'FIT import temporarily unavailable',
       );
     }
+    const metrics = computeWaypointSummaryMetrics(points);
     // Parse and validate before starting writes. A failed batch rolls back everything.
     return this.db.begin(async (transaction) => {
       const sql = transaction as unknown as postgres.Sql;
       await sql`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
-      const [activity] = await sql<
-        {
-          id: number;
-          user_id: number;
-          title: string;
-          type: string;
-          is_public: boolean;
-          created_at: Date;
-        }[]
-      >`
-        INSERT INTO activities (user_id, title, type, is_public)
-        VALUES (${userId}, 'Imported FIT activity', 'other', false) RETURNING *
+      const [activity] = await sql<ActivityRow[]>`
+        INSERT INTO activities (
+          user_id,
+          title,
+          type,
+          is_public,
+          started_at,
+          source,
+          waypoint_count,
+          duration,
+          distance_km,
+          elevation_gain_m,
+          elevation_loss_m
+        )
+        VALUES (
+          ${userId},
+          'Imported FIT activity',
+          'other',
+          false,
+          ${metrics.started_at},
+          'fit_import',
+          ${metrics.waypoint_count},
+          ${metrics.duration_minutes}::double precision * INTERVAL '1 minute',
+          ${metrics.distance_km},
+          ${metrics.elevation_gain_m},
+          ${metrics.elevation_loss_m}
+        )
+        RETURNING
+          id,
+          title,
+          body,
+          type,
+          user_id,
+          event_id,
+          is_public,
+          started_at,
+          created_at,
+          updated_at,
+          (EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration,
+          distance_km::double precision AS distance_km,
+          elevation_gain_m,
+          elevation_loss_m,
+          waypoint_count,
+          source
       `;
       // Keep each INSERT below PostgreSQL's bound-parameter limit.
       for (let start = 0; start < points.length; start += 1000) {
-        const batch = points.slice(start, start + 1000).map((point, index) => ({
+        const slice = points.slice(start, start + 1000);
+        const hasAltitude = slice.some(
+          (point) =>
+            point.altitude_m !== undefined && point.altitude_m !== null,
+        );
+        const batch = slice.map((point, index) => ({
           activity_id: activity.id,
           latitude: point.latitude,
           longitude: point.longitude,
+          ...(hasAltitude ? { altitude_m: point.altitude_m ?? null } : {}),
           recorded_at: new Date(point.recorded_at),
           sequence_order: start + index + 1,
         }));
         await sql`INSERT INTO activity_waypoints ${sql(batch)}`;
       }
-      return activity;
+      return formatActivityRow(activity);
     });
   }
 
@@ -176,15 +229,35 @@ export class FitImportsService {
       await sql`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
       // Export every owned activity and its routes; no other users' public routes.
       return sql`
-        SELECT a.*, COALESCE((
-          SELECT json_agg(json_build_object(
-            'latitude', w.latitude, 'longitude', w.longitude,
-            'recorded_at', w.recorded_at AT TIME ZONE 'UTC', 'sequence_order', w.sequence_order
-          ) ORDER BY w.sequence_order)
-          FROM activity_waypoints w WHERE w.activity_id = a.id
-        ), '[]'::json) AS waypoints
+        SELECT
+          a.id,
+          a.title,
+          a.body,
+          a.type,
+          a.user_id,
+          a.event_id,
+          a.is_public,
+          a.started_at,
+          a.created_at,
+          a.updated_at,
+          (EXTRACT(EPOCH FROM a.duration) / 60.0)::double precision AS duration,
+          a.distance_km::double precision AS distance_km,
+          a.elevation_gain_m,
+          a.elevation_loss_m,
+          a.waypoint_count,
+          a.source,
+          COALESCE((
+            SELECT json_agg(json_build_object(
+              'latitude', w.latitude,
+              'longitude', w.longitude,
+              'altitude_m', w.altitude_m,
+              'recorded_at', w.recorded_at AT TIME ZONE 'UTC',
+              'sequence_order', w.sequence_order
+            ) ORDER BY w.sequence_order)
+            FROM activity_waypoints w WHERE w.activity_id = a.id
+          ), '[]'::json) AS waypoints
         FROM activities a WHERE a.user_id = ${userId}
-        ORDER BY a.created_at DESC, a.id DESC
+        ORDER BY a.started_at DESC, a.id DESC
       `;
     });
   }

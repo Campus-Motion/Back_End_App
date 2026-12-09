@@ -121,6 +121,38 @@ describe('activity DTOs duration, distance_km and cycle type', () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  it('accepts optional started_at and source on create and rejects invalid values', async () => {
+    await expect(
+      validate(CreateActivityDto, {
+        title: 'Live Trail Run',
+        type: 'run',
+        started_at: '2026-03-10T07:30:00Z',
+        source: 'live',
+      }),
+    ).resolves.toMatchObject({
+      title: 'Live Trail Run',
+      type: 'run',
+      started_at: '2026-03-10T07:30:00Z',
+      source: 'live',
+    });
+
+    await expect(
+      validate(CreateActivityDto, {
+        title: 'Bad Date',
+        type: 'run',
+        started_at: 'not-a-date',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      validate(CreateActivityDto, {
+        title: 'Bad Source',
+        type: 'run',
+        source: 'strava',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
   it('rejects legacy bike type and unknown fields on create', async () => {
     await expect(
       validate(CreateActivityDto, {

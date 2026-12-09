@@ -5,30 +5,17 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import postgres from 'postgres';
+import {
+  ActivityResponse,
+  ActivityRow,
+  MetricWaypoint,
+  computeWaypointSummaryMetrics,
+  formatActivityRow,
+} from './activity-metrics';
 import { CreateActivityDto } from './dto/create-activities.dto';
 import { UpdateActivityDto } from './dto/update-activity.dto';
 
-export interface ActivityRow {
-  id: number;
-  title: string;
-  body: string | null;
-  type: string;
-  user_id: number;
-  event_id: number | null;
-  is_public: boolean;
-  created_at: Date | string;
-  updated_at: Date | string | null;
-  duration: number | string | null;
-  distance_km: number | string | null;
-}
-
-export interface ActivityResponse extends Omit<
-  ActivityRow,
-  'duration' | 'distance_km'
-> {
-  duration: number | null;
-  distance_km: number | null;
-}
+export type { ActivityResponse, ActivityRow };
 
 @Injectable()
 export class ActivitiesService {
@@ -46,25 +33,20 @@ export class ActivitiesService {
       user_id,
       event_id,
       is_public,
+      started_at,
       created_at,
       updated_at,
       (EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration,
-      distance_km::double precision AS distance_km
+      distance_km::double precision AS distance_km,
+      elevation_gain_m,
+      elevation_loss_m,
+      waypoint_count,
+      source
     `;
   }
 
   private formatActivity(row: ActivityRow): ActivityResponse {
-    return {
-      ...row,
-      duration:
-        row.duration !== null && row.duration !== undefined
-          ? Number(row.duration)
-          : null,
-      distance_km:
-        row.distance_km !== null && row.distance_km !== undefined
-          ? Number(row.distance_km)
-          : null,
-    };
+    return formatActivityRow(row);
   }
 
   async findAll(
@@ -137,6 +119,8 @@ export class ActivitiesService {
           body,
           is_public,
           event_id,
+          started_at,
+          source,
           duration,
           distance_km
         )
@@ -147,6 +131,8 @@ export class ActivitiesService {
           ${dto.body ?? null},
           ${dto.is_public ?? false},
           ${dto.event_id ?? null},
+          COALESCE(${dto.started_at ?? null}::timestamptz, NOW()),
+          ${dto.source ?? 'manual'},
           ${dto.duration ?? null}::double precision * INTERVAL '1 minute',
           ${dto.distance_km ?? null}
         )
@@ -266,6 +252,10 @@ export class ActivitiesService {
           'You can only add waypoints to your own activities',
         );
 
+      if (waypoints.length === 0) {
+        return { inserted: 0, waypoints: [] };
+      }
+
       const rows = waypoints.map((wp) => ({
         activity_id: activityId,
         latitude: wp.latitude,
@@ -278,6 +268,30 @@ export class ActivitiesService {
       const inserted = await sql`
       INSERT INTO activity_waypoints ${sql(rows)}
       RETURNING *
+    `;
+
+      const allWaypoints: MetricWaypoint[] = await sql`
+      SELECT latitude, longitude, altitude_m, recorded_at, sequence_order
+      FROM activity_waypoints
+      WHERE activity_id = ${activityId}
+      ORDER BY sequence_order ASC, recorded_at ASC
+    `;
+
+      const metrics = computeWaypointSummaryMetrics(allWaypoints);
+
+      await sql`
+      UPDATE activities
+      SET
+        waypoint_count = ${metrics.waypoint_count},
+        elevation_gain_m = ${metrics.elevation_gain_m},
+        elevation_loss_m = ${metrics.elevation_loss_m},
+        duration = COALESCE(
+          duration,
+          ${metrics.duration_minutes}::double precision * INTERVAL '1 minute'
+        ),
+        distance_km = COALESCE(distance_km, ${metrics.distance_km}),
+        updated_at = NOW()
+      WHERE id = ${activityId}
     `;
 
       return { inserted: inserted.length, waypoints: inserted };
