@@ -1055,7 +1055,7 @@ Create the health data record for the current user (one record per user — enfo
 ```
 
 - **Returns:** `201`. `retain_until` is set by the server to two years after `consent_given_at`; a `retain_until` sent by the client is ignored. Records past that date are deleted automatically (checked at startup and every 24 hours), and each deletion is written to the audit log.
-- **Errors:** `409` if record already exists
+- **Errors:** `400` if `consent_given_at` is more than a day in the future, `409` if record already exists
 
 ---
 

@@ -83,6 +83,11 @@ describe('health retention', () => {
     currentId = (fresh.body as { user_id: number }).user_id;
   });
 
+  it('rejects a consent date in the future, which would stretch retention', async () => {
+    const token = await signUpAndIn('future_health_retention');
+    await createHealth(token, '2999-01-01T00:00:00Z').expect(400);
+  });
+
   it('is not changed by PUT /health', async () => {
     const res = await request(BASE_URL)
       .put('/health')

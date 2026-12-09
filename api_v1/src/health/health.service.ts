@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Inject,
   Injectable,
@@ -100,6 +101,18 @@ export class HealthService {
     user: { id: number; username: string },
     ctx?: AuditContext,
   ) {
+    // The retention date is derived from the consent date, so a client must
+    // not be able to push it into the future and keep the data longer. A day
+    // of slack covers phones with a wrong clock.
+    if (
+      new Date(dto.consent_given_at).getTime() >
+      Date.now() + 24 * 60 * 60 * 1000
+    ) {
+      throw new BadRequestException(
+        'consent_given_at cannot be more than a day in the future',
+      );
+    }
+
     let record: any;
     console.log(
       'Creating health record with DTO:',
