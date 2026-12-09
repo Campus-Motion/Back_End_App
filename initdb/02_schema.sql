@@ -187,17 +187,22 @@ CREATE TABLE event_participants (
 
 -- 9. activities
 CREATE TABLE activities (
-    id          SERIAL         PRIMARY KEY,
-    title       VARCHAR        NOT NULL,
-    body        TEXT,
-    type        activity_type  NOT NULL,
-    user_id     INTEGER        NOT NULL,
-    event_id    INTEGER,
-    is_public   BOOLEAN        NOT NULL DEFAULT FALSE,
-    created_at  TIMESTAMP      NOT NULL DEFAULT NOW(),
-    updated_at  TIMESTAMP,
-    duration    INTERVAL,
-    distance_km NUMERIC(10,3)  CHECK (distance_km >= 0),
+    id               SERIAL         PRIMARY KEY,
+    title            VARCHAR        NOT NULL,
+    body             TEXT,
+    type             activity_type  NOT NULL,
+    user_id          INTEGER        NOT NULL,
+    event_id         INTEGER,
+    is_public        BOOLEAN        NOT NULL DEFAULT FALSE,
+    started_at       TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    created_at       TIMESTAMP      NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMP,
+    duration         INTERVAL,
+    distance_km      NUMERIC(10,3)  CHECK (distance_km >= 0),
+    elevation_gain_m INTEGER        CHECK (elevation_gain_m >= 0),
+    elevation_loss_m INTEGER        CHECK (elevation_loss_m >= 0),
+    waypoint_count   INTEGER        NOT NULL DEFAULT 0 CHECK (waypoint_count >= 0),
+    source           VARCHAR(16)    NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'live', 'fit_import')),
 
     CONSTRAINT fk_activity_user
         FOREIGN KEY (user_id)  REFERENCES users (id)  ON DELETE CASCADE,
@@ -403,6 +408,7 @@ CREATE TRIGGER trigger_news_published_at
 -- Indexes
 -- ─────────────────────────────────────────
 CREATE INDEX idx_activities_user_id        ON activities (user_id);
+CREATE INDEX idx_activities_user_started   ON activities (user_id, started_at DESC, id DESC);
 CREATE INDEX idx_activities_event_id       ON activities (event_id);
 CREATE INDEX idx_activities_is_public      ON activities (is_public);
 CREATE INDEX idx_health_data_user_id       ON health_data (user_id);

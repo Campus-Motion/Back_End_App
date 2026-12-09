@@ -61,15 +61,14 @@ export class HeatmapsService {
       // RLS alone also allows public activities: restrict ownership explicitly.
       return sql<Waypoint[]>`
         WITH recent AS (
-          SELECT a.id, a.created_at FROM activities a
+          SELECT a.id, a.started_at FROM activities a
           WHERE a.user_id = ${userId}
-            AND (SELECT count(*) FROM activity_waypoints w
-                 WHERE w.activity_id = a.id) >= 2
-          ORDER BY a.created_at DESC, a.id DESC LIMIT 20
+            AND a.waypoint_count >= 2
+          ORDER BY a.started_at DESC, a.id DESC LIMIT 20
         )
         SELECT w.activity_id, w.latitude, w.longitude, w.recorded_at
         FROM activity_waypoints w JOIN recent a ON a.id = w.activity_id
-        ORDER BY a.created_at DESC, a.id DESC, w.recorded_at, w.sequence_order
+        ORDER BY a.started_at DESC, a.id DESC, w.recorded_at, w.sequence_order
         LIMIT 100001
       `;
     });

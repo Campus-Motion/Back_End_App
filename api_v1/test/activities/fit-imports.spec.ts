@@ -24,8 +24,19 @@ const activity = {
   id: 9,
   user_id: 42,
   title: 'Imported FIT activity',
+  body: null,
   type: 'other',
+  event_id: null,
   is_public: false,
+  started_at: '2026-11-12T12:00:00.000Z',
+  created_at: '2026-11-12T12:05:00.000Z',
+  updated_at: null,
+  duration: 0.083,
+  distance_km: 0.008,
+  elevation_gain_m: null,
+  elevation_loss_m: null,
+  waypoint_count: 2,
+  source: 'fit_import' as const,
 };
 
 describe('FIT imports service', () => {
@@ -78,11 +89,21 @@ describe('FIT imports service', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('creates a private owned activity and GPS-only waypoints in one transaction', async () => {
+  it('creates a private owned activity with precomputed summary metrics and GPS-only waypoints in one transaction', async () => {
     await expect(service.importActivity(42, file)).resolves.toEqual(activity);
     expect(queries[0].values).toEqual(['42']);
-    expect(queries[1].text).toContain("'other', false");
-    expect(queries[1].values).toEqual([42]);
+    expect(queries[1].text).toContain("'other'");
+    expect(queries[1].text).toContain("'fit_import'");
+    expect(queries[1].text).toContain('false');
+    expect(queries[1].values).toEqual([
+      42,
+      new Date('2026-11-12T12:00:00Z'),
+      2,
+      0.083,
+      0.008,
+      null,
+      null,
+    ]);
     expect(batches[0][0]).toMatchObject({ activity_id: 9, sequence_order: 1 });
     expect(Object.keys(batches[0][0]).sort()).toEqual([
       'activity_id',
@@ -95,6 +116,52 @@ describe('FIT imports service', () => {
     expect(options?.body).toBeInstanceOf(FormData);
     expect(options?.headers).toBeUndefined();
     expect((options?.body as FormData).get('file')).not.toBeNull();
+  });
+  it('sets started_at from the earliest past waypoint and computes elevation metrics when altitude_m is present', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          waypoints: [
+            {
+              latitude: 46.5291,
+              longitude: 6.5668,
+              altitude_m: 440,
+              recorded_at: '2025-06-15T06:30:00Z',
+            },
+            {
+              latitude: 46.5191,
+              longitude: 6.5668,
+              altitude_m: 400,
+              recorded_at: '2025-06-15T06:00:00Z',
+            },
+            {
+              latitude: 46.5391,
+              longitude: 6.5668,
+              altitude_m: 425,
+              recorded_at: '2025-06-15T07:00:00Z',
+            },
+          ],
+        }),
+      ),
+    );
+    await service.importActivity(42, file);
+    expect(queries[1].values).toEqual([
+      42,
+      new Date('2025-06-15T06:00:00Z'),
+      3,
+      60,
+      2.224,
+      40,
+      15,
+    ]);
+    expect(Object.keys(batches[0][0]).sort()).toEqual([
+      'activity_id',
+      'altitude_m',
+      'latitude',
+      'longitude',
+      'recorded_at',
+      'sequence_order',
+    ]);
   });
   it('batches large imports below PostgreSQL parameter limits', async () => {
     fetchMock.mockResolvedValueOnce(
@@ -122,6 +189,10 @@ describe('FIT imports service', () => {
       {},
       { waypoints: [point] },
       { waypoints: [point, { ...point, latitude: 89 }] },
+      { waypoints: [point, { ...point, altitude_m: 'invalid' }] },
+      { waypoints: [point, { ...point, altitude_m: 100000 }] },
+      { waypoints: [point, { ...point, altitude_m: -100000 }] },
+      { waypoints: [point, { ...point, altitude_m: 99999.999 }] },
     ]) {
       fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(value)));
       await expect(service.importActivity(42, file)).rejects.toMatchObject({
@@ -185,11 +256,18 @@ describe('FIT imports service', () => {
     });
     expect(queries).toEqual([]);
   });
-  it('exports all and only the authenticated owner activities including their GPS points', async () => {
+  it('exports all and only the authenticated owner activities including summary columns and waypoint altitude_m', async () => {
     await service.exportActivities(42);
     expect(queries[0].values).toEqual(['42']);
     expect(queries[1].text).toContain('WHERE a.user_id = ?');
     expect(queries[1].values).toEqual([42]);
+    expect(queries[1].text).toContain('a.started_at');
+    expect(queries[1].text).toContain('a.elevation_gain_m');
+    expect(queries[1].text).toContain('a.elevation_loss_m');
+    expect(queries[1].text).toContain('a.waypoint_count');
+    expect(queries[1].text).toContain('a.source');
+    expect(queries[1].text).toContain("'altitude_m', w.altitude_m");
+    expect(queries[1].text).toContain('ORDER BY a.started_at DESC, a.id DESC');
     expect(queries[1].text).toContain('AS waypoints');
     expect(queries[1].text).not.toContain('LIMIT');
   });
