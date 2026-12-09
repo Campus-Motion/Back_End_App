@@ -9,6 +9,7 @@ import type { Sql } from 'postgres';
 import { CreateHealthDto } from './dto/create-health.dto';
 import { UpdateHealthDto } from './dto/update-health.dto';
 import { AuditContext } from '../auth/auth.service';
+import { HEALTH_RETENTION_YEARS } from './health-retention.service';
 
 const SENSITIVE_FIELDS: (keyof UpdateHealthDto)[] = [
   'sensitive_data',
@@ -121,7 +122,7 @@ export class HealthService {
           ${dto.sensitive_data},
           ${dto.client_key_version},
           ${dto.consent_given_at}::timestamp,
-          ${dto.retain_until ?? null}::date
+          (${dto.consent_given_at}::timestamp + make_interval(years => ${HEALTH_RETENTION_YEARS}))::date
         FROM set_ctx
         RETURNING id, user_id, born, client_key_version, consent_given_at, retain_until, measured_at
       `;
@@ -181,7 +182,6 @@ export class HealthService {
         heart_rate_bpm       = COALESCE(${dto.heart_rate_bpm ?? null},     heart_rate_bpm),
         sensitive_data       = COALESCE(${dto.sensitive_data ?? null},     sensitive_data),
         client_key_version   = COALESCE(${dto.client_key_version ?? null}, client_key_version),
-        retain_until         = COALESCE(${dto.retain_until ?? null}::date, retain_until),
         measured_at          = NOW()
       WHERE health_data.user_id = ${user.id}
       RETURNING

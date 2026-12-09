@@ -1050,12 +1050,11 @@ Create the health data record for the current user (one record per user — enfo
   "born": "1998-11-05",
   "sensitive_data": "U2FsdGVkX1+Base64CipherText==",
   "client_key_version": 1,
-  "consent_given_at": "2026-03-31T15:00:00Z",
-  "retain_until": "2028-03-31"
+  "consent_given_at": "2026-03-31T15:00:00Z"
 }
 ```
 
-- **Returns:** `201`
+- **Returns:** `201`. `retain_until` is set by the server to two years after `consent_given_at`; a `retain_until` sent by the client is ignored. Records past that date are deleted automatically (checked at startup and every 24 hours), and each deletion is written to the audit log.
 - **Errors:** `409` if record already exists
 
 ---
