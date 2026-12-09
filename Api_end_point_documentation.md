@@ -1080,13 +1080,13 @@ Update health data (e.g. after re-encryption with a new key version).
 
 #### `DELETE /health`
 
-Request deletion of health data only (RGPD — separate from full account deletion).
+Permanently delete the caller's health data (RGPD - separate from full account deletion). The row is removed at once and a `health.deleted` entry is written to the audit log.
 
 - **Access:** Authenticated (own only)
-- **Returns:** `200`
+- **Returns:** `200`, or `404` when the caller has no health data
 
 ```json
-{ "message": "Health data deletion request registered" }
+{ "message": "Health data permanently deleted" }
 ```
 
 ---
