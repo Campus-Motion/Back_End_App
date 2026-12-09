@@ -132,6 +132,15 @@ describe('account deletion', () => {
       .post(`/users/${leaving.id}/follow`)
       .set(auth(staying))
       .expect(404);
+    // Nor can anyone list the followers or following of the pending account.
+    await request(BASE_URL)
+      .get(`/users/${leaving.id}/followers`)
+      .set(auth(staying))
+      .expect(404);
+    await request(BASE_URL)
+      .get(`/users/${leaving.id}/following`)
+      .set(auth(staying))
+      .expect(404);
   });
 
   it('keeps the account during the grace period', async () => {

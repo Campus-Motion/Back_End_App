@@ -306,7 +306,7 @@ export class UsersService {
 
   async getFollowers(targetId: number, limit = 20, cursor?: number) {
     const [target] = await this
-      .apiDb`SELECT id FROM users WHERE id = ${targetId}`;
+      .apiDb`SELECT id FROM users WHERE id = ${targetId} AND deletion_requested_at IS NULL`;
     if (!target) throw new NotFoundException(`User #${targetId} not found`);
 
     const rows = await this.apiDb`
@@ -338,7 +338,8 @@ export class UsersService {
   }
 
   async getFollowing(userId: number, limit = 20, cursor?: number) {
-    const [user] = await this.apiDb`SELECT id FROM users WHERE id = ${userId}`;
+    const [user] = await this
+      .apiDb`SELECT id FROM users WHERE id = ${userId} AND deletion_requested_at IS NULL`;
     if (!user) throw new NotFoundException(`User #${userId} not found`);
 
     const rows = await this.apiDb`
