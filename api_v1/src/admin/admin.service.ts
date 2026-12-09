@@ -164,8 +164,6 @@ export class AdminService {
       targetId,
       'success',
       {
-        username: target.username,
-        email: target.email,
         role: target.role,
         created_at: target.created_at,
       },

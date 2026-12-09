@@ -340,7 +340,11 @@ Create or update the current user's activity preferences. All fields are optiona
 
 #### `DELETE /users/me`
 
-Request account deletion (RGPD right to erasure). Sets `deletion_requested_at` — does not hard-delete immediately.
+Request account deletion (RGPD right to erasure). Sets `deletion_requested_at`. From that moment:
+
+- the account can no longer sign in (`401 This account is scheduled for deletion`, only after a correct password) and its existing tokens stop working;
+- other members no longer see it in `GET /users/{id}` (`404`), followers, following, search, or as a follow target;
+- after a grace period of 30 days (`ACCOUNT_DELETION_GRACE_DAYS`, default 30) a job erases the account for good. It runs at API start and every 24 hours. Credentials, health data, activities, routes, follows, preferences, comments, likes, notifications and uploaded photos are removed. Events and news the member wrote stay with no author. The audit log keeps one `user.delete` entry with the user id and no name or email.
 
 - **Access:** Authenticated (own account only)
 - **Returns:** `200`

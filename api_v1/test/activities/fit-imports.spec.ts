@@ -217,6 +217,11 @@ describe('FIT import HTTP authentication and upload limits', () => {
           provide: FitImportsService,
           useValue: { importActivity, exportActivities },
         },
+        // The strategy checks the account is still active; every test user is.
+        {
+          provide: 'AUTH_DB',
+          useValue: () => Promise.resolve([{ '?column?': 1 }]),
+        },
         JwtStrategy,
       ],
     }).compile();
