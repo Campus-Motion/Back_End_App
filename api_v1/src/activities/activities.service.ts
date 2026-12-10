@@ -4,8 +4,18 @@ import {
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
-import postgres, { Sql } from 'postgres';
+import postgres from 'postgres';
+import {
+  ActivityResponse,
+  ActivityRow,
+  MetricWaypoint,
+  computeWaypointSummaryMetrics,
+  formatActivityRow,
+} from './activity-metrics';
 import { CreateActivityDto } from './dto/create-activities.dto';
+import { UpdateActivityDto } from './dto/update-activity.dto';
+
+export type { ActivityResponse, ActivityRow };
 
 @Injectable()
 export class ActivitiesService {
@@ -13,6 +23,31 @@ export class ActivitiesService {
     @Inject('API_DB') private readonly api_db: postgres.Sql<{}>,
     @Inject('ADMIN_DB') private readonly admin_db: postgres.Sql<{}>,
   ) {}
+
+  private activityColumns() {
+    return this.api_db`
+      id,
+      title,
+      body,
+      type,
+      user_id,
+      event_id,
+      is_public,
+      started_at,
+      created_at,
+      updated_at,
+      (EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration,
+      distance_km::double precision AS distance_km,
+      elevation_gain_m,
+      elevation_loss_m,
+      waypoint_count,
+      source
+    `;
+  }
+
+  private formatActivity(row: ActivityRow): ActivityResponse {
+    return formatActivityRow(row);
+  }
 
   async findAll(
     userId: number,
@@ -25,8 +60,9 @@ export class ActivitiesService {
       await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
 
       // Dynamic query building for filters
-      const activities = await sql`
-        SELECT * FROM activities
+      const activities: ActivityRow[] = await sql`
+        SELECT ${this.activityColumns()}
+        FROM activities
         WHERE 1=1
         ${type ? sql`AND type = ${type}` : sql``}
         ${isPublic !== undefined ? sql`AND is_public = ${isPublic}` : sql``}
@@ -43,7 +79,7 @@ export class ActivitiesService {
       `;
 
       return {
-        data: activities,
+        data: activities.map((row) => this.formatActivity(row)),
         meta: {
           total: count,
           limit,
@@ -57,45 +93,56 @@ export class ActivitiesService {
   async findOne(userId: number, id: number) {
     return this.api_db.begin(async (sql: any) => {
       await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
-      const [activity] = await sql`SELECT * FROM activities WHERE id = ${id}`;
+      const [activity]: ActivityRow[] = await sql`
+        SELECT ${this.activityColumns()}
+        FROM activities
+        WHERE id = ${id}
+      `;
 
       if (!activity) {
         throw new NotFoundException(
           `Activity #${id} not found or access denied`,
         );
       }
-      return activity;
+      return this.formatActivity(activity);
     });
   }
 
   async create(dto: CreateActivityDto, userId: number) {
-    console.log('Creating activity with DTO:', dto, 'for user ID:', userId);
-    {
-      return this.api_db.begin(async (sql: any) => {
-        await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
-        const [activity] = await sql`
-        INSERT INTO activities (title, type, user_id, body, is_public, event_id)
-        VALUES (${dto.title},
-         ${dto.type},
-        ${userId},
-        ${dto.body ?? null}, ${dto.is_public ?? false}, ${dto.event_id ?? null})
-        RETURNING *
+    return this.api_db.begin(async (sql: any) => {
+      await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
+      const [activity]: ActivityRow[] = await sql`
+        INSERT INTO activities (
+          title,
+          type,
+          user_id,
+          body,
+          is_public,
+          event_id,
+          started_at,
+          source,
+          duration,
+          distance_km
+        )
+        VALUES (
+          ${dto.title},
+          ${dto.type},
+          ${userId},
+          ${dto.body ?? null},
+          ${dto.is_public ?? false},
+          ${dto.event_id ?? null},
+          COALESCE(${dto.started_at ?? null}::timestamptz, NOW()),
+          ${dto.source ?? 'manual'},
+          ${dto.duration ?? null}::double precision * INTERVAL '1 minute',
+          ${dto.distance_km ?? null}
+        )
+        RETURNING ${this.activityColumns()}
       `;
-        return activity;
-      });
-    }
+      return this.formatActivity(activity);
+    });
   }
 
-  async update(
-    userId: number,
-    id: number,
-    updates: {
-      title?: string;
-      type?: string;
-      body?: string;
-      is_public?: boolean;
-    },
-  ) {
+  async update(userId: number, id: number, updates: UpdateActivityDto) {
     return this.api_db.begin(async (sql: any) => {
       await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
 
@@ -107,17 +154,22 @@ export class ActivitiesService {
         throw new ForbiddenException('You can only edit your own activities');
 
       // Build dynamic update
-      const [updatedActivity] = await sql`
+      const [updatedActivity]: ActivityRow[] = await sql`
         UPDATE activities SET
           title = COALESCE(${updates.title ?? null}, title),
           type = COALESCE(${updates.type ?? null}, type),
           body = COALESCE(${updates.body ?? null}, body),
           is_public = COALESCE(${updates.is_public ?? null}, is_public),
+          duration = COALESCE(
+            ${updates.duration ?? null}::double precision * INTERVAL '1 minute',
+            duration
+          ),
+          distance_km = COALESCE(${updates.distance_km ?? null}, distance_km),
           updated_at = NOW()
         WHERE id = ${id}
-        RETURNING *
+        RETURNING ${this.activityColumns()}
       `;
-      return updatedActivity;
+      return this.formatActivity(updatedActivity);
     });
   }
 
@@ -185,11 +237,26 @@ export class ActivitiesService {
       sequence_order: number;
     }[],
   ) {
-    return this.api_db.begin(async (sql: any) => {
+    return this.api_db.begin(async (transaction) => {
+      const sql = transaction as unknown as postgres.Sql;
       await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
 
-      const [activity] = await sql`
-      SELECT id, user_id FROM activities WHERE id = ${activityId}
+      const [activity] = await sql<
+        {
+          id: number;
+          user_id: number;
+          duration: number | string | null;
+          distance_km: number | string | null;
+        }[]
+      >`
+      SELECT
+        id,
+        user_id,
+        (EXTRACT(EPOCH FROM duration) / 60.0)::double precision AS duration,
+        distance_km::double precision AS distance_km
+      FROM activities
+      WHERE id = ${activityId}
+      FOR UPDATE
     `;
       if (!activity)
         throw new NotFoundException(
@@ -200,6 +267,10 @@ export class ActivitiesService {
           'You can only add waypoints to your own activities',
         );
 
+      if (waypoints.length === 0) {
+        return { inserted: 0, waypoints: [] };
+      }
+
       const rows = waypoints.map((wp) => ({
         activity_id: activityId,
         latitude: wp.latitude,
@@ -209,9 +280,70 @@ export class ActivitiesService {
         sequence_order: wp.sequence_order,
       }));
 
-      const inserted = await sql`
+      const inserted = await sql<({ id: number } & MetricWaypoint)[]>`
       INSERT INTO activity_waypoints ${sql(rows)}
       RETURNING *
+    `;
+
+      const allWaypoints = await sql<({ id: number } & MetricWaypoint)[]>`
+      SELECT id, latitude, longitude, altitude_m, recorded_at, sequence_order
+      FROM activity_waypoints
+      WHERE activity_id = ${activityId}
+      ORDER BY sequence_order ASC, recorded_at ASC
+    `;
+
+      const metrics = computeWaypointSummaryMetrics(allWaypoints);
+      const insertedIds = new Set(inserted.map((row) => row.id));
+      const previousWaypoints = allWaypoints.filter(
+        (wp) => !insertedIds.has(wp.id),
+      );
+      const existingDuration =
+        activity.duration !== null && activity.duration !== undefined
+          ? Number(activity.duration)
+          : null;
+      const existingDistance =
+        activity.distance_km !== null && activity.distance_km !== undefined
+          ? Number(activity.distance_km)
+          : null;
+
+      let shouldUpdateDuration = existingDuration === null;
+      let shouldUpdateDistance = existingDistance === null;
+      if (previousWaypoints.length > 0) {
+        const prevMetrics = computeWaypointSummaryMetrics(previousWaypoints);
+        if (
+          !shouldUpdateDuration &&
+          existingDuration !== null &&
+          prevMetrics.duration_minutes !== null &&
+          Math.abs(existingDuration - prevMetrics.duration_minutes) < 0.002
+        ) {
+          shouldUpdateDuration = true;
+        }
+        if (
+          !shouldUpdateDistance &&
+          existingDistance !== null &&
+          prevMetrics.distance_km !== null &&
+          Math.abs(existingDistance - prevMetrics.distance_km) < 0.002
+        ) {
+          shouldUpdateDistance = true;
+        }
+      }
+
+      await sql`
+      UPDATE activities
+      SET
+        waypoint_count = ${metrics.waypoint_count},
+        elevation_gain_m = ${metrics.elevation_gain_m},
+        elevation_loss_m = ${metrics.elevation_loss_m},
+        duration = ${
+          shouldUpdateDuration
+            ? sql`${metrics.duration_minutes}::double precision * INTERVAL '1 minute'`
+            : sql`duration`
+        },
+        distance_km = ${
+          shouldUpdateDistance ? sql`${metrics.distance_km}` : sql`distance_km`
+        },
+        updated_at = NOW()
+      WHERE id = ${activityId}
     `;
 
       return { inserted: inserted.length, waypoints: inserted };
