@@ -86,7 +86,7 @@ Create a new user account.
 ```
 
 - **Rules:** `username` non-empty, `email` a valid address, `password` at least 8 characters. No other fields are allowed.
-- **Errors:** `400` if a field is missing or invalid (`message` is one string naming each problem, e.g. `"email must be an email. password must be at least 8 characters"`; this holds for all `/auth` routes, other endpoints return an array), `409` if the email or username is already in use
+- **Errors:** `400` if a field is missing or invalid (`message` is one string naming each problem, e.g. `"email must be an email. password must be at least 8 characters"`; this holds for all `/auth` routes, other endpoints return an array), `409` if the email or username is already in use, `429` after 5 requests in a minute from the same address (`message`: `"Too many requests. Wait a minute and try again."`)
 
 ---
 
@@ -107,7 +107,7 @@ Authenticate and receive a JWT.
 { "access_token": "eyJhbGci..." }
 ```
 
-- **Errors:** `400` if `email` or `password` is missing or empty (`message` is one string), `401` if credentials are invalid
+- **Errors:** `400` if `email` or `password` is missing or empty (`message` is one string), `401` if credentials are invalid, `429` after 5 requests in a minute from the same address (same message as register)
 
 ---
 

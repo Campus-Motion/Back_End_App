@@ -27,6 +27,7 @@ import { FileInterceptor } from '@nestjs/platform-express/multer/interceptors/fi
 import { photoUploadConfig } from '../common/multer/multer.config';
 import { JoinAsGuestDto } from './dto/join-as-guest.dto';
 import { Throttle } from '@nestjs/throttler';
+import { PUBLIC_READ_THROTTLE } from '../common/throttler.config';
 
 // Shorthand helper for role metadata
 const Roles = (...roles: string[]) => SetMetadata('roles', roles);
@@ -37,14 +38,14 @@ export class EventsController {
 
   // ── GET /events ─────────────────────────────────── Public ──────────────────
   @Get()
-  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Throttle(PUBLIC_READ_THROTTLE)
   findAll(@Query() query: QueryEventDto) {
     return this.eventsService.findAll(query);
   }
 
   // ── GET /events/:id ─────────────────────────────── Public ──────────────────
   @Get(':id')
-  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Throttle(PUBLIC_READ_THROTTLE)
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.eventsService.findOne(id);
   }
@@ -80,7 +81,7 @@ export class EventsController {
 
   // ── GET /events/:id/participants ──────────────────── Public ─────────────────
   @Get(':id/participants')
-  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Throttle(PUBLIC_READ_THROTTLE)
   findParticipants(
     @Param('id', ParseIntPipe) id: number,
     @Query() query: QueryParticipantsDto,
