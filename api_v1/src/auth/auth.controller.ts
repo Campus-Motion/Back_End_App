@@ -9,12 +9,14 @@ import {
   UseFilters,
   HttpStatus,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { JwtGuard } from './jwt.guard';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { SingleMessageBadRequestFilter } from '../common/filters/single-message-bad-request.filter';
+import { AUTH_THROTTLE } from '../common/throttler.config';
 
 // The mobile app reads `message` as a string: send validation errors as one.
 @UseFilters(SingleMessageBadRequestFilter)
@@ -24,6 +26,7 @@ export class AuthController {
 
   // POST /auth/register
   @Post('register')
+  @Throttle(AUTH_THROTTLE)
   register(@Body() dto: RegisterDto, @Req() req: any) {
     return this.authService.register(dto.username, dto.email, dto.password, {
       ip: req.ip,
@@ -35,6 +38,7 @@ export class AuthController {
 
   // POST /auth/login
   @Post('login')
+  @Throttle(AUTH_THROTTLE)
   @HttpCode(200) // Override default 201 Created status
   login(@Body() dto: LoginDto, @Req() req: any) {
     return this.authService.login(dto.email, dto.password, {
