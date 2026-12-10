@@ -1,0 +1,36 @@
+{
+  "options": {
+    "paths": {
+      "root": "/srv/tileserver",
+      "fonts": "fonts",
+      "sprites": "styles",
+      "styles": "styles",
+      "mbtiles": "/data"
+    },
+    "allowedHosts": "localhost,127.0.0.1,tiles.staging.campusmotion.ch,tiles.campusmotion.ch",
+    "frontPage": false,
+    "serveAllFonts": false,
+    "serveAllStyles": false,
+    "serveStaticMaps": false,
+    "maxScaleFactor": 2,
+    "maxSize": 1024,
+    "minRendererPoolSizes": [1, 1],
+    "maxRendererPoolSizes": [2, 2],
+    "tileMargin": 0
+  },
+  "styles": {
+    "dark": {
+      "style": "dark-matter/style.json",
+      "serve_rendered": true
+    },
+    "standard": {
+      "style": "osm-bright/style.json",
+      "serve_rendered": true
+    }
+  },
+  "data": {
+    "alps": {
+      "mbtiles": "alps.mbtiles"
+    }
+  }
+}

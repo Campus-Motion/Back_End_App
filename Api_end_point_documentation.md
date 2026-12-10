@@ -328,7 +328,7 @@ Create or update the current user's activity preferences. All fields are optiona
 
 | Field                | Accepted values                                                                                                                                  |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `preferred_sports`   | `run` `walk` `cycle` `hike` `swim` `triathlon` `fitness_trail` `climbing` `volleyball` `basketball` `soccer` `badminton` `tennis` `golf` `other` |
+| `preferred_sports`   | `run` `walk` `cycle` `hike` `swim` `triathlon` `street_workout` `fitness_trail` `climbing` `volleyball` `basketball` `soccer` `badminton` `tennis` `golf` `other` |
 | `intensity`          | `light` `moderate` `intense` `extreme`                                                                                                           |
 | `goal`               | `lose_weight` `build_muscle` `improve_endurance` `stay_active` `compete` `have_fun`                                                              |
 | `level`              | `beginner` `intermediate` `advanced` `expert`                                                                                                    |
@@ -494,14 +494,24 @@ Get activities visible to the current user (own + public).
       "type": "run",
       "user_id": 5,
       "is_public": true,
-      "created_at": "2026-03-26T08:00:00Z",
-      "duration": null,
-      "body": null
+      "started_at": "2026-03-26T08:00:00Z",
+      "created_at": "2026-03-26T08:45:00Z",
+      "updated_at": null,
+      "duration": 42.5,
+      "distance_km": 8.4,
+      "elevation_gain_m": 120,
+      "elevation_loss_m": 115,
+      "waypoint_count": 320,
+      "source": "live",
+      "body": null,
+      "event_id": null
     }
   ],
   "meta": { "total": 8, "limit": 20, "offset": 0, "has_more": false }
 }
 ```
+
+- **Units & summary fields:** `started_at` is an ISO-8601 UTC timestamp (`TIMESTAMPTZ`, defaults to creation time); `duration` is numeric minutes (`number | null`, stored as a PostgreSQL `INTERVAL`); `distance_km` is numeric kilometres (`number | null`); `elevation_gain_m` and `elevation_loss_m` are non-negative integer metres (`number | null`); `waypoint_count` is a non-negative integer; `source` is one of `manual`, `live`, `fit_import`.
 
 ---
 
@@ -510,7 +520,7 @@ Get activities visible to the current user (own + public).
 Get a single activity.
 
 - **Access:** Authenticated (owner, or public activity)
-- **Returns:** `200` — activity object
+- **Returns:** `200` — activity object (including `started_at`, `duration` in minutes, `distance_km` in kilometres, `elevation_gain_m`, `elevation_loss_m`, `waypoint_count`, and `source`)
 - **Errors:** `404` if not found or not accessible
 
 ---
@@ -524,16 +534,21 @@ Create a new activity for the current user.
 
 ```json
 {
-  "title": "Evening Hike",
-  "type": "hike",
+  "title": "Evening Cycle",
+  "type": "cycle",
   "body": "Great trail near Lausanne",
-  "is_public": true,
+  "started_at": "2026-03-26T17:30:00Z",
+  "source": "live",
+  "duration": 45.5,
+  "distance_km": 15.2,
+  "is_public": false,
   "event_id": null
 }
 ```
 
-- **Types available:** `run` `walk` `cycle` `hike` `swim` `climbing` `other`
-- **Returns:** `201` — created activity object
+- **Optional fields:** `body`, `started_at` (ISO-8601 timestamp, defaults to `NOW()`), `source` (`manual` | `live` | `fit_import`, defaults to `manual`), `duration` (number `0`–`525600`, in minutes), `distance_km` (number `0`–`100000`, in kilometres), `is_public` (defaults to `false`), `event_id`
+- **Types available:** `run` `walk` `cycle` `hike` `swim` `triathlon` `street_workout` `fitness_trail` `climbing` `volleyball` `basketball` `soccer` `badminton` `tennis` `golf` `other`
+- **Returns:** `201` — created activity object (`duration`, `distance_km`, `elevation_gain_m`, and `elevation_loss_m` are `null` when unset; `waypoint_count` starts at `0`)
 
 ---
 
@@ -545,11 +560,18 @@ Update an existing activity.
 - **Body (all fields optional):**
 
 ```json
-{ "title": "Updated title", "is_public": false }
+{
+  "title": "Updated title",
+  "type": "cycle",
+  "duration": 50,
+  "distance_km": 16.5,
+  "is_public": false
+}
 ```
 
+- **Field rules:** `duration` (number `0`–`525600`, in minutes), `distance_km` (number `0`–`100000`, in kilometres), `type` (same `activity_type` values as `POST /activities`)
 - **Returns:** `200` — updated activity object
-- **Errors:** `403` if not owner
+- **Errors:** `403` if not owner, `404` if not found or private activity owned by another user
 
 ---
 
@@ -596,7 +618,7 @@ Add GPS waypoints to an activity (route tracking).
 }
 ```
 
-- **Returns:** `201`
+- **Returns:** `201` — atomically inserts the waypoints and updates the parent activity's `waypoint_count`, `elevation_gain_m`, and `elevation_loss_m` (plus `duration` and `distance_km` when unset) within the same database transaction.
 
 ---
 
@@ -1327,7 +1349,8 @@ Delete a location. Will fail if the location is currently referenced by an event
 
 `GET /activities/heatmap` requires a Bearer JWT. The authenticated user ID is
 used exclusively; clients cannot request another user's heatmap. The endpoint
-uses the user's latest 20 GPS activities and returns a PNG data URL (`image`),
+uses the user's latest 20 GPS activities (filtered by `waypoint_count >= 2` and
+ordered by `started_at DESC, id DESC`) and returns a PNG data URL (`image`),
 `bounds: [[south, west], [north, east]]`, `runs`, `points`, `pixel_m`, and
 `saturation`. 204 indicates no usable moving routes, 413 over 100,000 points,
 and 503 an unavailable/busy renderer. Responses are `Cache-Control: no-store`.
@@ -1338,18 +1361,25 @@ instructions. No user data or heatmap results are persisted by rendering.
 
 - `POST /activities/import-fit`: Bearer JWT plus multipart field `file`, exactly
   one `.fit` file, nonempty and at most 10 MiB. Creates one private activity
-  (`title: Imported FIT activity`, `type: other`) and up to 100,000 ordered GPS
-  waypoints atomically. Returns the activity with status 201. The JWT determines
-  ownership; client owner fields are rejected. Original FIT bytes, filenames and
-  health/sensor fields are not retained. Invalid/unsupported GPS data returns
-  422, oversized input returns 413 and a decoder outage returns 503. Importing
-  the same file again creates another activity; there is no automatic retry.
-- `GET /activities/export`: Bearer JWT, all owned activities with `waypoints`
-  arrays (latitude, longitude, recorded_at with timezone, sequence_order).
-  Includes private routes, excludes everyone else's public activities, and does
-  not silently truncate the export. Responses are `Cache-Control: no-store`.
+  (`title: Imported FIT activity`, `type: other`, `source: fit_import`,
+  `started_at` from the earliest waypoint's `recorded_at`, plus precomputed
+  `waypoint_count`, `duration`, `distance_km`, and elevation metrics when
+  `altitude_m` is present) and up to 100,000 ordered GPS waypoints atomically.
+  Returns the activity with status 201. The JWT determines ownership; client
+  owner fields are rejected. Original FIT bytes, filenames and health/sensor
+  fields are not retained. Invalid/unsupported GPS data returns 422, oversized
+  input returns 413 and a decoder outage returns 503. Importing the same file
+  again creates another activity; there is no automatic retry.
+- `GET /activities/export`: Bearer JWT, all owned activities ordered by
+  `started_at DESC, id DESC` (including `started_at`, `duration`, `distance_km`,
+  `elevation_gain_m`, `elevation_loss_m`, `waypoint_count`, and `source`) with
+  `waypoints` arrays (`latitude`, `longitude`, `altitude_m`, `recorded_at` with
+  timezone, `sequence_order`). Includes private routes, excludes everyone else's
+  public activities, and does not silently truncate the export. Responses are
+  `Cache-Control: no-store`.
 
 The internal decoder is `POST /fit/parse` on `HEATMAP_URL`. Keep it private,
 behind the authenticated API; raw FIT files are processed temporarily and
 removed. Deleting an activity cascades to its imported waypoints through the
-existing foreign key. No schema migration is required.
+existing foreign key. Run `migrations/003_activity_started_at_and_summary_metrics.sql`
+on existing databases to backfill `started_at` and `waypoint_count`.

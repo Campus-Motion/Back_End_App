@@ -80,9 +80,26 @@ sudo -u github-deploy docker compose exec db \
   psql -U postgres -d campus_motion -c "UPDATE users SET role = 'admin' WHERE email = 'admin@campusmotion.test';"
 ```
 
-## Schema changes: reset the database
+## Schema changes
 
-`initdb` only runs on an empty database. When `initdb/` changes, copy it again (the `initdb` lines of step 2) and reset. This deletes all staging data and uploads:
+`initdb/` only runs on an empty database, and nothing runs `migrations/` automatically on deploy.
+
+### Apply a migration (keeps staging data)
+
+Because every push to `main` deploys the API to staging automatically, the staging VM admin (as `root`) should apply any new SQL file in `migrations/` **just before merging** the PR to `main`, so the schema is ready before the new container starts:
+
+```bash
+# On the staging VM, as root (replace <branch> and <file>.sql):
+git clone --depth 1 -b <branch> https://github.com/Campus-Motion/Back_End_App.git /tmp/back-end
+cd /srv/sites/api
+sudo -u github-deploy docker compose exec -T db \
+  psql -U postgres -d campus_motion -v ON_ERROR_STOP=1 < /tmp/back-end/migrations/<file>.sql
+rm -rf /tmp/back-end
+```
+
+### Reset the database
+
+When `initdb/` changes and you do not need to keep staging data, copy `initdb/` again (the `initdb` lines of step 2) and reset. This deletes all staging data and uploads:
 
 ```bash
 cd /srv/sites/api

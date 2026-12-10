@@ -7,10 +7,11 @@ import {
   IsLongitude,
   IsNumber,
   IsOptional,
-  IsString,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator';
+import { MAX_WAYPOINT_ALTITUDE_M } from '../activity-metrics';
 
 export class WaypointItemDto {
   // Option A — provide an existing location_id
@@ -22,6 +23,8 @@ export class WaypointItemDto {
 
   @IsOptional()
   @IsNumber()
+  @Min(-MAX_WAYPOINT_ALTITUDE_M)
+  @Max(MAX_WAYPOINT_ALTITUDE_M)
   altitude_m?: number;
 
   @IsDateString()
