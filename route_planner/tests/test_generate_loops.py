@@ -1,6 +1,7 @@
 import math
 
 from conftest import CENTER, STEP_M
+import generate_loops
 from generate_loops import MAX_SNAP_M, PROFILES, RouteGraph, _too_similar
 
 TARGET_KM = 3.0
@@ -78,8 +79,9 @@ def test_n_routes_limits_the_result(route_graph):
 def test_reports_the_route_figures(route_graph):
     route = route_graph.generate(TARGET_KM, "moderate")[0]
     for key in ("length_km", "gain_m", "loss_m", "mean_difficulty",
-                "max_grade_pct", "overlap_pct", "busy_road_pct", "score"):
+                "max_grade_pct", "overlap_pct", "busy_road_pct"):
         assert key in route
+    assert "score" not in route  # internal ranking value only
     assert 0 <= route["overlap_pct"] <= 100
     assert 0 <= route["busy_road_pct"] <= 100
 
@@ -89,3 +91,29 @@ def test_too_similar_compares_shared_edges():
     assert _too_similar(a, a)
     assert _too_similar(a, [(2, 1), (3, 2), (3, 4), (5, 6)])  # direction ignored
     assert not _too_similar(a, [(10, 11), (11, 12), (12, 13), (13, 10)])
+
+
+def _tiny_graph(graph_data):
+    """Only the 2 x 2 corner of the grid: the longest loop is 400 m."""
+    keep = {0, 1, 25, 26}
+    nodes = [n for n in graph_data["nodes"] if n["id"] in keep]
+    edges = [e for e in graph_data["edges"] if e["from"] in keep and e["to"] in keep]
+    return RouteGraph({"center": [nodes[0]["lat"], nodes[0]["lon"]],
+                       "nodes": nodes, "edges": edges})
+
+
+def test_loops_far_from_the_target_length_are_dropped(graph_data):
+    assert _tiny_graph(graph_data).generate(5, "moderate") == []
+
+
+def test_time_budget_holds_when_no_loop_is_found(graph_data, monkeypatch):
+    calls = []
+    real = generate_loops._Planner.fit_loop
+
+    def counting(self, *args):
+        calls.append(1)
+        return real(self, *args)
+
+    monkeypatch.setattr(generate_loops._Planner, "fit_loop", counting)
+    assert _tiny_graph(graph_data).generate(5, "moderate", time_budget_s=0) == []
+    assert len(calls) == 1

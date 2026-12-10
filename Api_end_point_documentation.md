@@ -1343,4 +1343,4 @@ Delete a location. Will fail if the location is currently referenced by an event
 | `v1.0`  | 2026-03-26 | Initial release — auth, activities, events, news                            |
 | `v1.1`  | 2026-03-31 | Added social features: likes, comments, follows, notifications              |
 | `v1.2`  | 2026-04-01 | Added admin endpoints, photo uploads, query parameters, pagination envelope |
-| `v1.3`  | 2026-11-19 | Added `POST /routes/generate` (route planner service)                       |
+| `v1.3`  | 2026-12-10 | Added `POST /routes/generate` (route planner service)                       |

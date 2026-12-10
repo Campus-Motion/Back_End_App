@@ -70,21 +70,17 @@ def test_boundary_distances_are_accepted(client):
     assert c.post("/generate", json=_body(distance_km=1)).status_code == 200
 
 
-def test_busy_when_all_slots_are_taken(client):
+def test_busy_when_all_slots_are_taken(client, monkeypatch):
     c, planner_app = client
-    original = planner_app._slots
-    planner_app._slots = threading.BoundedSemaphore(0)
-    try:
-        r = c.post("/generate", json=_body())
-    finally:
-        planner_app._slots = original
+    monkeypatch.setattr(planner_app, "_slots", threading.BoundedSemaphore(0))
+    r = c.post("/generate", json=_body())
     assert r.status_code == 503
     assert r.json()["detail"] == "busy"
 
 
-def test_slot_is_released_after_a_request(client):
+def test_slot_is_released_after_a_request(client, monkeypatch):
     c, planner_app = client
-    planner_app._slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(planner_app, "_slots", threading.BoundedSemaphore(1))
     assert c.post("/generate", json=_body()).status_code == 200
     assert c.post("/generate", json=_body()).status_code == 200
 

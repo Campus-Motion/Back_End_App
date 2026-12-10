@@ -7,8 +7,9 @@ import { GenerateRouteDto } from './dto/generate-route.dto';
 
 @Injectable()
 export class RoutesService {
-  private readonly plannerUrl =
-    process.env.ROUTE_PLANNER_URL ?? 'http://route-planner:8000';
+  private readonly plannerUrl = (
+    process.env.ROUTE_PLANNER_URL ?? 'http://route-planner:8000'
+  ).replace(/\/+$/, '');
 
   // The request body holds the user's start location: never log it or put it
   // in an error message.
@@ -25,14 +26,26 @@ export class RoutesService {
       throw new ServiceUnavailableException('Route planner is unavailable');
     }
     if (res.status === 422) {
+      await res.body?.cancel();
       throw new BadRequestException('Invalid route request');
     }
     if (!res.ok) {
+      await res.body?.cancel();
       throw new ServiceUnavailableException(
-        'Route planner is busy, try again shortly',
+        res.status === 503
+          ? 'Route planner is busy, try again shortly'
+          : 'Route planner is unavailable',
       );
     }
-    const body = (await res.json()) as { routes: unknown[] };
+    let body: { routes?: unknown };
+    try {
+      body = (await res.json()) as { routes?: unknown };
+    } catch {
+      throw new ServiceUnavailableException('Route planner is unavailable');
+    }
+    if (!Array.isArray(body?.routes)) {
+      throw new ServiceUnavailableException('Route planner is unavailable');
+    }
     return { data: body.routes };
   }
 }

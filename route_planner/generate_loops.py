@@ -30,6 +30,7 @@ ROAD_FACTOR = 3.0  # cost multiplier for busy roads
 REUSE_FACTOR = 5.0  # cost multiplier for paths already used earlier in the loop
 WINDING = 1.3  # real paths are about 30% longer than a straight circle
 LENGTH_TOLERANCE = 0.05
+MAX_LENGTH_ERROR = 0.25  # a loop further than this from the target is dropped
 N_DIRECTIONS = 48
 MAX_SNAP_M = 300  # a start point farther than this from any path gives no routes
 TIME_BUDGET_S = 8.0  # stop trying new directions after this long
@@ -76,14 +77,15 @@ class RouteGraph:
             return []
         # A loop of length L never goes farther than L / 2 from its start,
         # so every other node can be ignored. This keeps big graphs fast.
-        keep = dist <= max(target_m / 2, MAX_SNAP_M)
+        # The margin covers the gap between the requested and the snapped start.
+        keep = dist <= target_m / 2 + MAX_SNAP_M
         planner = _Planner(self.G.subgraph(self.ids[keep].tolist()),
                            self.ids[keep], xy[keep], f"cost_{difficulty}")
 
         deadline = time.monotonic() + time_budget_s
         candidates = []
         for i in range(N_DIRECTIONS):
-            if candidates and time.monotonic() > deadline:
+            if i > 0 and time.monotonic() > deadline:
                 break
             theta = 2 * math.pi * ((i * GOLDEN) % 1.0)  # spreads directions evenly
             edges = planner.fit_loop(theta, target_m)
@@ -97,7 +99,9 @@ class RouteGraph:
                 chosen.append((info, edges))
             if len(chosen) == n_routes:
                 break
-        return [{"id": i, **info} for i, (info, _) in enumerate(chosen, 1)]
+        # score is only used for ranking: keep it out of the response.
+        return [{"id": i, **{k: v for k, v in info.items() if k != "score"}}
+                for i, (info, _) in enumerate(chosen, 1)]
 
 
 class _Planner:
@@ -154,7 +158,7 @@ class _Planner:
             if error <= LENGTH_TOLERANCE:
                 break
             radius *= target_m / length
-        return best[1] if best else []
+        return best[1] if best and best[0] <= MAX_LENGTH_ERROR else []
 
 
 def _describe(G, edges, target_m, profile):

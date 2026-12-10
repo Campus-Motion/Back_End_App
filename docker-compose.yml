@@ -53,9 +53,12 @@ services:
       - uploads_data:/app/uploads/profiles
 
   # Internal only: no published port, reached by api-server over the private network.
+  # Needs route_planner/data/graph.json (not committed): see route_planner/README.md.
+  # Opt-in: docker compose --profile routes up, or name route-planner explicitly.
   route-planner:
     build:
       context: ./route_planner
+    profiles: ["routes"]
     container_name: campus_motion_route_planner
     restart: unless-stopped
     environment:

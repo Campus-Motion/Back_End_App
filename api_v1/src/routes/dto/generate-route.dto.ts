@@ -4,6 +4,7 @@ import {
   IsLatitude,
   IsLongitude,
   IsNumber,
+  IsObject,
   IsOptional,
   Max,
   Min,
@@ -11,9 +12,11 @@ import {
 } from 'class-validator';
 
 export class RouteStartDto {
+  @IsNumber()
   @IsLatitude()
   latitude!: number;
 
+  @IsNumber()
   @IsLongitude()
   longitude!: number;
 }
@@ -29,6 +32,7 @@ export class GenerateRouteDto {
 
   // Omit to start from the default point inside EPFL.
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => RouteStartDto)
   start?: RouteStartDto;
