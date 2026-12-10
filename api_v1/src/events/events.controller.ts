@@ -80,8 +80,9 @@ export class EventsController {
   }
 
   // ── GET /events/:id/participants ──────────────────── Public ─────────────────
+  // No override: the feed and the app load one list per event shown, so it
+  // keeps the default limit.
   @Get(':id/participants')
-  @Throttle(PUBLIC_READ_THROTTLE)
   findParticipants(
     @Param('id', ParseIntPipe) id: number,
     @Query() query: QueryParticipantsDto,
