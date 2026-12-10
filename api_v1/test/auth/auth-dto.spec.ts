@@ -6,6 +6,7 @@ import {
 import { RegisterDto } from '../../src/auth/dto/register.dto';
 import { LoginDto } from '../../src/auth/dto/login.dto';
 import { ChangePasswordDto } from '../../src/auth/dto/change-password.dto';
+import { UpdateUserDto } from '../../src/users/dto/update-user.dto';
 
 // Same options as the global pipe in main.ts.
 const pipe = new ValidationPipe({
@@ -39,6 +40,11 @@ const validRegister = {
   password: 'securepassword123',
 };
 const validLogin = { email: 'flavien@epfl.ch', password: 'x' };
+
+// The default class-validator message for a value over [max] characters.
+function tooLong(field: string, max: number): string {
+  return `${field} must be shorter than or equal to ${max} characters`;
+}
 
 // A syntactically valid email of exactly [length] characters (196 to 259):
 // a 64-character local part and DNS labels of at most 63 characters.
@@ -107,16 +113,21 @@ describe('RegisterDto', () => {
       { ...validRegister, username: 'josé' },
       'username',
     ],
-    [
-      '129-char password',
-      { ...validRegister, password: 'p'.repeat(129) },
-      'password',
-    ],
-    ['255-char email', { ...validRegister, email: email(255) }, 'email'],
   ])('rejects a %s', async (_case, body, field) => {
     const messages = await rejectionMessages(RegisterDto, body);
     expect(messages.some((m) => m.startsWith(field))).toBe(true);
   });
+
+  it.each([
+    ['password', { ...validRegister, password: 'p'.repeat(129) }, 128],
+    ['email', { ...validRegister, email: email(255) }, 254],
+  ])(
+    'rejects an oversized %s with the max-length message',
+    async (field, body, max) => {
+      const messages = await rejectionMessages(RegisterDto, body);
+      expect(messages).toContain(tooLong(field, max));
+    },
+  );
 });
 
 describe('LoginDto', () => {
@@ -128,17 +139,27 @@ describe('LoginDto', () => {
     ['email', { password: 'x' }],
     ['password', { email: 'flavien@epfl.ch' }],
     ['email', { ...validLogin, email: '' }],
-    ['password', { ...validLogin, password: 'p'.repeat(129) }],
-    ['email', { ...validLogin, email: email(255) }],
-  ])('rejects a missing, empty or oversized %s', async (field, body) => {
+  ])('rejects a missing or empty %s', async (field, body) => {
     const messages = await rejectionMessages(LoginDto, body);
     expect(messages.some((m) => m.startsWith(field))).toBe(true);
   });
 
-  it('accepts a 128-character password', async () => {
-    await expect(
-      validate(LoginDto, { ...validLogin, password: 'p'.repeat(128) }),
-    ).resolves.toBeDefined();
+  it.each([
+    ['password', { ...validLogin, password: 'p'.repeat(129) }, 128],
+    ['email', { ...validLogin, email: email(255) }, 254],
+  ])(
+    'rejects an oversized %s with the max-length message',
+    async (field, body, max) => {
+      const messages = await rejectionMessages(LoginDto, body);
+      expect(messages).toContain(tooLong(field, max));
+    },
+  );
+
+  it.each([
+    ['a 128-character password', { ...validLogin, password: 'p'.repeat(128) }],
+    ['a 254-character email', { ...validLogin, email: email(254) }],
+  ])('accepts %s', async (_case, body) => {
+    await expect(validate(LoginDto, body)).resolves.toBeDefined();
   });
 });
 
@@ -155,10 +176,51 @@ describe('ChangePasswordDto', () => {
     ['new_password', { current_password: 'old' }],
     ['new_password', { ...valid, new_password: '' }],
     ['new_password', { ...valid, new_password: '1234567' }],
-    ['current_password', { ...valid, current_password: 'p'.repeat(129) }],
-    ['new_password', { ...valid, new_password: 'p'.repeat(129) }],
-  ])('rejects a missing, empty, short or oversized %s', async (field, body) => {
+  ])('rejects a missing, empty or short %s', async (field, body) => {
     const messages = await rejectionMessages(ChangePasswordDto, body);
     expect(messages.some((m) => m.startsWith(field))).toBe(true);
   });
+
+  it.each([
+    ['current_password', { ...valid, current_password: 'p'.repeat(129) }],
+    ['new_password', { ...valid, new_password: 'p'.repeat(129) }],
+  ])(
+    'rejects an oversized %s with the max-length message',
+    async (field, body) => {
+      const messages = await rejectionMessages(ChangePasswordDto, body);
+      expect(messages).toContain(tooLong(field, 128));
+    },
+  );
+
+  it('accepts 128-character passwords in both fields', async () => {
+    const body = {
+      current_password: 'p'.repeat(128),
+      new_password: 'q'.repeat(128),
+    };
+    await expect(validate(ChangePasswordDto, body)).resolves.toEqual(body);
+  });
+});
+
+describe('UpdateUserDto', () => {
+  it.each([
+    ['a 254-character email', { email: email(254) }],
+    ['a 50-character username', { username: 'a'.repeat(50) }],
+    // Legacy usernames pass the DTO; UsersService.updateMe applies the rules
+    // only when the username changes.
+    ['a username with a space', { username: 'Old Name' }],
+    ['a 31-character username', { username: 'a'.repeat(31) }],
+  ])('accepts %s', async (_case, body) => {
+    await expect(validate(UpdateUserDto, body)).resolves.toEqual(body);
+  });
+
+  it.each([
+    ['username', { username: 'a'.repeat(51) }, 50],
+    ['email', { email: email(255) }, 254],
+  ])(
+    'rejects an oversized %s with the max-length message',
+    async (field, body, max) => {
+      const messages = await rejectionMessages(UpdateUserDto, body);
+      expect(messages).toContain(tooLong(field, max));
+    },
+  );
 });

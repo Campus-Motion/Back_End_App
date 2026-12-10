@@ -30,8 +30,6 @@ export class RegisterDto {
   @MinLength(PASSWORD_MIN_LENGTH, {
     message: `password must be at least ${PASSWORD_MIN_LENGTH} characters`,
   })
-  @MaxLength(PASSWORD_MAX_LENGTH, {
-    message: `password must be at most ${PASSWORD_MAX_LENGTH} characters`,
-  })
+  @MaxLength(PASSWORD_MAX_LENGTH)
   password!: string;
 }

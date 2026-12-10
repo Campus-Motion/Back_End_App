@@ -136,7 +136,8 @@ export class UsersService {
   }
 
   async updateMe(userId: number, dto: UpdateUserDto) {
-    if (dto.username !== undefined) {
+    // `!= null` also skips an explicit null, which the update ignores.
+    if (dto.username != null) {
       const [current] = await this.apiDb`
         SELECT username FROM users WHERE id = ${userId}
       `;

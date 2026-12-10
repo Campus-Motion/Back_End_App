@@ -72,6 +72,16 @@ describe('auth validation errors', () => {
       { new_password: 'newPassword2' },
       'current_password should not be empty',
     ],
+    [
+      '/auth/register',
+      { username: 'jean d', email: 'alice@epfl.ch', password: 'longenough' },
+      'username must be 3 to 30 characters',
+    ],
+    [
+      '/auth/password',
+      { current_password: 'old', new_password: 'p'.repeat(129) },
+      'new_password must be shorter than or equal to 128 characters',
+    ],
   ])(
     '%s sends one string message with the reason',
     async (path, body, reason) => {

@@ -59,6 +59,14 @@ describe('UsersService.updateMe username rules', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('skips the username checks when the username is null', async () => {
+    queue([updated]);
+    await expect(
+      service.updateMe(7, { username: null as unknown as string }),
+    ).resolves.toBe(updated);
+    expect(apiDb).toHaveBeenCalledTimes(1);
+  });
+
   it('skips the username checks when no username is sent', async () => {
     queue([updated]);
     await expect(service.updateMe(7, { section: 'IC' })).resolves.toBe(updated);

@@ -13,8 +13,6 @@ export class ChangePasswordDto {
   @MinLength(PASSWORD_MIN_LENGTH, {
     message: `new_password must be at least ${PASSWORD_MIN_LENGTH} characters`,
   })
-  @MaxLength(PASSWORD_MAX_LENGTH, {
-    message: `new_password must be at most ${PASSWORD_MAX_LENGTH} characters`,
-  })
+  @MaxLength(PASSWORD_MAX_LENGTH)
   new_password!: string;
 }
