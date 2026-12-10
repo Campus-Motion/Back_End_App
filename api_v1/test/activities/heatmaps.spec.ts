@@ -123,6 +123,11 @@ describe('authenticated heatmap HTTP route', () => {
         { provide: HeatmapsService, useValue: { personal } },
         { provide: ActivitiesService, useValue: {} },
         { provide: FitImportsService, useValue: {} },
+        // The strategy checks the account is still active; every test user is.
+        {
+          provide: 'AUTH_DB',
+          useValue: () => Promise.resolve([{ '?column?': 1 }]),
+        },
         JwtStrategy,
       ],
     }).compile();
