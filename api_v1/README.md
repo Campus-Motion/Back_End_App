@@ -140,9 +140,13 @@ signing in to a test account, `POST /activities/import-fit` accepts one multipar
 `file` of up to 10 MiB. A valid FIT activity needs at least two timestamped GPS
 records in the supported latitude range (-85, 85). The endpoint creates a private
 `other` activity and saves GPS points in one transaction; parser or database
-failure cannot leave a partial activity. Only coordinates and timestamps are
-retained, not health metrics, raw FIT bytes or the original filename. Reimporting
-creates another activity rather than silently replacing an earlier one.
+failure cannot leave a partial activity. Only coordinates, optional altitude,
+timestamps, summary metrics, and a per-user SHA-256 `fit_fingerprint` are
+retained, not health metrics, raw FIT bytes or the original filename.
+Reimporting the same `.fit` file for the same user returns HTTP 409 Conflict
+with the existing `activity_id` (while different users do not conflict), and
+`DELETE /activities/:id/waypoints` erases an owned activity's GPS track while
+keeping its summary.
 
 `GET /activities/export` returns all of the JWT owner's activities and route
 points. Imported points participate in the existing personal heatmap query and

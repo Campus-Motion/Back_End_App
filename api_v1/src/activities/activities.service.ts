@@ -370,6 +370,51 @@ export class ActivitiesService {
     });
   }
 
+  async deleteWaypoints(userId: number, activityId: number) {
+    return this.api_db.begin(async (transaction) => {
+      const sql = transaction as unknown as postgres.Sql;
+      await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
+
+      const [activity] = await sql<{ id: number; user_id: number }[]>`
+        SELECT id, user_id
+        FROM activities
+        WHERE id = ${activityId}
+        FOR UPDATE
+      `;
+      if (!activity) {
+        throw new NotFoundException(
+          `Activity #${activityId} not found or access denied`,
+        );
+      }
+      if (activity.user_id !== userId) {
+        throw new ForbiddenException(
+          'You can only delete waypoints from your own activities',
+        );
+      }
+
+      const deleted = await sql<{ id: number }[]>`
+        DELETE FROM activity_waypoints
+        WHERE activity_id = ${activityId}
+        RETURNING id
+      `;
+
+      await sql`
+        UPDATE activities
+        SET
+          waypoint_count = 0,
+          updated_at = NOW()
+        WHERE id = ${activityId}
+      `;
+
+      return {
+        message: 'Activity waypoints deleted',
+        activity_id: activityId,
+        deleted: deleted.length,
+        waypoint_count: 0,
+      };
+    });
+  }
+
   // ─── PHOTOS ────────────────────────────────────────────────────────────────
 
   async addPhoto(
