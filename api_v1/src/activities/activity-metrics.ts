@@ -55,6 +55,51 @@ export interface WaypointSummaryMetrics {
   elevation_loss_m: number | null;
 }
 
+export interface ActivityStatsRow {
+  type?: string;
+  activity_count: number | string;
+  gps_activity_count: number | string;
+  total_distance_km: number | string | null;
+  total_duration_minutes: number | string | null;
+  total_elevation_gain_m: number | string | null;
+  total_elevation_loss_m: number | string | null;
+  longest_distance_km: number | string | null;
+  longest_duration_minutes: number | string | null;
+  biggest_elevation_m: number | string | null;
+}
+
+export interface ActivityStatsBucket {
+  activity_count: number;
+  gps_activity_count: number;
+  total_distance_km: number;
+  total_duration_minutes: number;
+  total_elevation_gain_m: number | null;
+  total_elevation_loss_m: number | null;
+  longest_distance_km: number | null;
+  longest_duration_minutes: number | null;
+  biggest_elevation_m: number | null;
+}
+
+export interface GroupedActivityStatsResponse {
+  data: Record<string, ActivityStatsBucket>;
+}
+
+export type ActivityStatsResponse =
+  | ActivityStatsBucket
+  | GroupedActivityStatsResponse;
+
+export const EMPTY_ACTIVITY_STATS: ActivityStatsBucket = {
+  activity_count: 0,
+  gps_activity_count: 0,
+  total_distance_km: 0,
+  total_duration_minutes: 0,
+  total_elevation_gain_m: null,
+  total_elevation_loss_m: null,
+  longest_distance_km: null,
+  longest_duration_minutes: null,
+  biggest_elevation_m: null,
+};
+
 const EARTH_RADIUS_KM = 6371.0;
 export const MAX_WAYPOINT_ALTITUDE_M = 99999.99;
 export const MAX_PG_INT32 = 2147483647;
@@ -97,6 +142,39 @@ function haversineKm(
 
 function roundToThreeDecimals(value: number): number {
   return Math.round(value * 1000) / 1000;
+}
+
+function toRoundedNumber(
+  value: number | string | null | undefined,
+): number | null {
+  const parsed = toFiniteNumber(value);
+  return parsed === null ? null : roundToThreeDecimals(parsed);
+}
+
+function toRoundedInt(
+  value: number | string | null | undefined,
+): number | null {
+  const parsed = toFiniteNumber(value);
+  return parsed === null ? null : Math.round(parsed);
+}
+
+export function formatActivityStatsRow(
+  row?: ActivityStatsRow,
+): ActivityStatsBucket {
+  if (!row) {
+    return { ...EMPTY_ACTIVITY_STATS };
+  }
+  return {
+    activity_count: toRoundedInt(row.activity_count) ?? 0,
+    gps_activity_count: toRoundedInt(row.gps_activity_count) ?? 0,
+    total_distance_km: toRoundedNumber(row.total_distance_km) ?? 0,
+    total_duration_minutes: toRoundedNumber(row.total_duration_minutes) ?? 0,
+    total_elevation_gain_m: toRoundedInt(row.total_elevation_gain_m),
+    total_elevation_loss_m: toRoundedInt(row.total_elevation_loss_m),
+    longest_distance_km: toRoundedNumber(row.longest_distance_km),
+    longest_duration_minutes: toRoundedNumber(row.longest_duration_minutes),
+    biggest_elevation_m: toRoundedInt(row.biggest_elevation_m),
+  };
 }
 
 export function formatActivityRow(row: ActivityRow): ActivityResponse {

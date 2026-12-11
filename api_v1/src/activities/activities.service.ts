@@ -8,14 +8,25 @@ import postgres from 'postgres';
 import {
   ActivityResponse,
   ActivityRow,
+  ActivityStatsBucket,
+  ActivityStatsResponse,
+  ActivityStatsRow,
   MetricWaypoint,
   computeWaypointSummaryMetrics,
   formatActivityRow,
+  formatActivityStatsRow,
 } from './activity-metrics';
 import { CreateActivityDto } from './dto/create-activities.dto';
+import { QueryActivityStatsDto } from './dto/query-activity-stats.dto';
 import { UpdateActivityDto } from './dto/update-activity.dto';
 
-export type { ActivityResponse, ActivityRow };
+export type {
+  ActivityResponse,
+  ActivityRow,
+  ActivityStatsBucket,
+  ActivityStatsResponse,
+  ActivityStatsRow,
+};
 
 @Injectable()
 export class ActivitiesService {
@@ -47,6 +58,70 @@ export class ActivitiesService {
 
   private formatActivity(row: ActivityRow): ActivityResponse {
     return formatActivityRow(row);
+  }
+
+  private statsAggregateColumns(sql: postgres.Sql) {
+    return sql`
+      COUNT(*)::int AS activity_count,
+      (COUNT(*) FILTER (WHERE waypoint_count >= 2))::int AS gps_activity_count,
+      COALESCE(SUM(distance_km), 0)::double precision AS total_distance_km,
+      COALESCE(SUM(EXTRACT(EPOCH FROM duration) / 60.0), 0)::double precision AS total_duration_minutes,
+      SUM(elevation_gain_m)::bigint AS total_elevation_gain_m,
+      SUM(elevation_loss_m)::bigint AS total_elevation_loss_m,
+      (MAX(distance_km) FILTER (WHERE distance_km > 0))::double precision AS longest_distance_km,
+      (MAX(EXTRACT(EPOCH FROM duration) / 60.0) FILTER (WHERE duration > INTERVAL '0 seconds'))::double precision AS longest_duration_minutes,
+      MAX(
+        COALESCE(elevation_gain_m, 0)::bigint + COALESCE(elevation_loss_m, 0)::bigint
+      ) FILTER (
+        WHERE elevation_gain_m IS NOT NULL OR elevation_loss_m IS NOT NULL
+      ) AS biggest_elevation_m
+    `;
+  }
+
+  async getUserStats(
+    userId: number,
+    query: QueryActivityStatsDto = {},
+  ): Promise<ActivityStatsResponse> {
+    const type = query.type;
+    const after = query.after ? new Date(query.after) : null;
+    const before = query.before ? new Date(query.before) : null;
+
+    return this.api_db.begin(async (transaction) => {
+      const sql = transaction as unknown as postgres.Sql;
+      await sql`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
+
+      // RLS alone also allows public activities from other users: restrict ownership explicitly.
+      if (query.group_by === 'type') {
+        const rows = await sql<(ActivityStatsRow & { type: string })[]>`
+          SELECT
+            type,
+            ${this.statsAggregateColumns(sql)}
+          FROM activities
+          WHERE user_id = ${userId}
+            ${type ? sql`AND type = ${type}` : sql``}
+            ${after ? sql`AND started_at >= ${after}` : sql``}
+            ${before ? sql`AND started_at <= ${before}` : sql``}
+          GROUP BY type
+          ORDER BY type ASC
+        `;
+        const data: Record<string, ActivityStatsBucket> = {};
+        for (const row of rows) {
+          data[row.type] = formatActivityStatsRow(row);
+        }
+        return { data };
+      }
+
+      const [row] = await sql<ActivityStatsRow[]>`
+        SELECT
+          ${this.statsAggregateColumns(sql)}
+        FROM activities
+        WHERE user_id = ${userId}
+          ${type ? sql`AND type = ${type}` : sql``}
+          ${after ? sql`AND started_at >= ${after}` : sql``}
+          ${before ? sql`AND started_at <= ${before}` : sql``}
+      `;
+      return formatActivityStatsRow(row);
+    });
   }
 
   async findAll(

@@ -202,6 +202,74 @@ List the events the current user joined with their account (`POST /events/:id/pa
 
 ---
 
+#### `GET /users/me/activities/stats`
+
+Compute aggregated personal activity statistics directly in PostgreSQL from the `activities` summary columns (without reading `activity_waypoints`). Strictly scoped to the authenticated user (`user_id = req.user.id`); other users' public activities are never included.
+
+- **Access:** Authenticated (own activities only, private and public)
+- **Response headers:** `Cache-Control: no-store`
+- **Query params (all optional):**
+  - `type` — filter by a single `activity_type` discipline (`run`, `walk`, `cycle`, `hike`, `swim`, `triathlon`, `street_workout`, `fitness_trail`, `climbing`, `volleyball`, `basketball`, `soccer`, `badminton`, `tennis`, `golf`, `other`)
+  - `after` — ISO-8601 timestamp lower bound on `started_at` (inclusive: `started_at >= after`)
+  - `before` — ISO-8601 timestamp upper bound on `started_at` (inclusive: `started_at <= before`)
+  - `group_by` — set to `type` to return one stats object per discipline in a single request
+- **Returns:** `200`
+
+Default (ungrouped):
+
+```json
+{
+  "activity_count": 2,
+  "gps_activity_count": 1,
+  "total_distance_km": 15.75,
+  "total_duration_minutes": 82.5,
+  "total_elevation_gain_m": 140,
+  "total_elevation_loss_m": 120,
+  "longest_distance_km": 10.25,
+  "longest_duration_minutes": 52.5,
+  "biggest_elevation_m": 260
+}
+```
+
+When no activities match, counts and distance/duration totals are `0`, and elevation totals and personal records (`total_elevation_gain_m`, `total_elevation_loss_m`, `longest_distance_km`, `longest_duration_minutes`, `biggest_elevation_m`) are `null`. `gps_activity_count` counts rows with `waypoint_count >= 2`, and `biggest_elevation_m` is the maximum single-activity absolute elevation (`elevation_gain_m + elevation_loss_m`).
+
+With `group_by=type`:
+
+```json
+{
+  "data": {
+    "cycle": {
+      "activity_count": 2,
+      "gps_activity_count": 1,
+      "total_distance_km": 50.5,
+      "total_duration_minutes": 135,
+      "total_elevation_gain_m": 420,
+      "total_elevation_loss_m": 380,
+      "longest_distance_km": 32.5,
+      "longest_duration_minutes": 90,
+      "biggest_elevation_m": 800
+    },
+    "run": {
+      "activity_count": 2,
+      "gps_activity_count": 1,
+      "total_distance_km": 15.75,
+      "total_duration_minutes": 82.5,
+      "total_elevation_gain_m": 140,
+      "total_elevation_loss_m": 120,
+      "longest_distance_km": 10.25,
+      "longest_duration_minutes": 52.5,
+      "biggest_elevation_m": 260
+    }
+  }
+}
+```
+
+When no activities match with `group_by=type`, returns `{ "data": {} }`.
+
+- **Errors:** `401` without a valid token, `400` for invalid or unknown query parameters
+
+---
+
 #### `GET /users/:id`
 
 Get a public user profile.
