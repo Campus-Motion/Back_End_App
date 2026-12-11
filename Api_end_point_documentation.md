@@ -628,6 +628,27 @@ Get the GPS route of an activity.
 
 ---
 
+#### `DELETE /activities/:id/waypoints`
+
+Erase all GPS waypoints for an owned activity while preserving the activity summary (`started_at`, `duration`, `distance_km`, `elevation_gain_m`, `elevation_loss_m`, `title`, `type`) and resetting `waypoint_count` to `0` (supports GDPR Article 5 data minimization).
+
+- **Access:** Authenticated (owner only, enforced by RLS)
+- **Returns:** `200`
+
+```json
+{
+  "message": "Activity waypoints deleted",
+  "activity_id": 12,
+  "deleted": 320,
+  "waypoint_count": 0
+}
+```
+
+- **Errors:** `401` without a valid token, `403` if not owner, `404` if activity not found or not accessible
+- **Notes:** Idempotent when the activity already has `0` waypoints (`deleted: 0`). Once erased, the activity no longer appears in `GET /activities/heatmap` and exports with `waypoints: []` in `GET /activities/export`. Any `fit_fingerprint` on the activity summary is kept so re-importing the same folder does not recreate the activity unless the activity itself is deleted (`DELETE /activities/:id`).
+
+---
+
 ### Events
 
 #### `GET /events`
@@ -1354,7 +1375,7 @@ and 503 an unavailable/busy renderer. Responses are `Cache-Control: no-store`.
 The internal renderer is configured through `HEATMAP_URL`; see `api_v1/README.md` deployment
 instructions. No user data or heatmap results are persisted by rendering.
 
-## FIT import and owned-data export
+## FIT import, deduplication and GPS data retention
 
 - `POST /activities/import-fit`: Bearer JWT plus multipart field `file`, exactly
   one `.fit` file, nonempty and at most 10 MiB. Creates one private activity
@@ -1362,11 +1383,33 @@ instructions. No user data or heatmap results are persisted by rendering.
   `started_at` from the earliest waypoint's `recorded_at`, plus precomputed
   `waypoint_count`, `duration`, `distance_km`, and elevation metrics when
   `altitude_m` is present) and up to 100,000 ordered GPS waypoints atomically.
-  Returns the activity with status 201. The JWT determines ownership; client
+  Returns the activity with status `201`. The JWT determines ownership; client
   owner fields are rejected. Original FIT bytes, filenames and health/sensor
-  fields are not retained. Invalid/unsupported GPS data returns 422, oversized
-  input returns 413 and a decoder outage returns 503. Importing the same file
-  again creates another activity; there is no automatic retry.
+  fields are not retained. Invalid/unsupported GPS data returns `422`, oversized
+  input returns `413` and a decoder outage returns `503`.
+- **Per-user FIT deduplication:** On import, the API computes a SHA-256 hex
+  digest (`fit_fingerprint`, `VARCHAR(64)`) of the uploaded `.fit` file buffer
+  and stores it on `activities` with a partial unique index
+  `UNIQUE (user_id, fit_fingerprint) WHERE fit_fingerprint IS NOT NULL`.
+  - Uploading the same `.fit` file again for the same user returns HTTP `409
+    Conflict` without creating a second activity or inserting duplicate
+    waypoints:
+
+    ```json
+    {
+      "statusCode": 409,
+      "error": "Conflict",
+      "message": "FIT file has already been imported",
+      "activity_id": 12
+    }
+    ```
+
+  - Deduplication is scoped per `user_id`: two different users uploading
+    identical `.fit` files do not conflict with each other.
+  - Manual and live activities leave `fit_fingerprint` as `NULL` and are not
+    constrained by the partial unique index.
+  - Deleting an imported activity (`DELETE /activities/:id`) frees its
+    `fit_fingerprint` so the user can re-import that file if desired.
 - `GET /activities/export`: Bearer JWT, all owned activities ordered by
   `started_at DESC, id DESC` (including `started_at`, `duration`, `distance_km`,
   `elevation_gain_m`, `elevation_loss_m`, `waypoint_count`, and `source`) with
@@ -1374,9 +1417,34 @@ instructions. No user data or heatmap results are persisted by rendering.
   timezone, `sequence_order`). Includes private routes, excludes everyone else's
   public activities, and does not silently truncate the export. Responses are
   `Cache-Control: no-store`.
+- **GPS data retention and erasure options (GDPR Article 5):**
+  - **Erase precise GPS track, keep summary (`DELETE /activities/:id/waypoints`):**
+    Owner-only (enforced by RLS). Hard-deletes all rows in `activity_waypoints`
+    for the activity and sets `waypoint_count = 0`, while preserving summary
+    metrics (`started_at`, `duration`, `distance_km`, `elevation_gain_m`,
+    `elevation_loss_m`). The activity is immediately excluded from
+    `GET /activities/heatmap` and exports with `waypoints: []`. The activity's
+    `fit_fingerprint` is retained so re-importing the same folder does not
+    silently re-upload the erased GPS track.
+  - **Erase entire activity (`DELETE /activities/:id`):** Hard-deletes the
+    activity and cascades to all `activity_waypoints` and `activity_photos`.
+  - **Account erasure (`DELETE /users/me` / `DELETE /admin/users/:id`):**
+    Registers account deletion; hard-deleting the user cascades to `activities`
+    and `activity_waypoints`.
+  - **Data minimization on import:** Raw `.fit` bytes, original filenames, and
+    non-GPS health/sensor streams are discarded immediately after decoding; only
+    GPS coordinates, timestamps, optional altitude, summary metrics, and the
+    one-way SHA-256 `fit_fingerprint` are stored.
+  - **Scope note:** Unlike `health_data` (which carries a per-record
+    `retain_until` date), automatic scheduled GPS purge jobs and start/end
+    home-zone privacy masking on public routes are not enabled yet and are
+    tracked as separate follow-up work.
 
 The internal decoder is `POST /fit/parse` on `HEATMAP_URL`. Keep it private,
 behind the authenticated API; raw FIT files are processed temporarily and
 removed. Deleting an activity cascades to its imported waypoints through the
-existing foreign key. Run `migrations/003_activity_started_at_and_summary_metrics.sql`
-on existing databases to backfill `started_at` and `waypoint_count`.
+existing foreign key. On existing databases, run
+`migrations/003_activity_started_at_and_summary_metrics.sql` to backfill
+`started_at` and `waypoint_count`, and
+`migrations/004_activity_fit_fingerprint.sql` to add `fit_fingerprint` and its
+per-user partial unique index.
