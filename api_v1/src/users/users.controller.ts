@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -26,6 +27,8 @@ import { JwtGuard } from '../auth/jwt.guard';
 import { photoUploadConfig } from '../common/multer/multer.config';
 import { UpdatePreferencesDto } from './dto/update-preference.dto';
 import { QueryEventDto } from '../events/dto/query-event.dto';
+import { ActivitiesService } from '../activities/activities.service';
+import { QueryActivityStatsDto } from '../activities/dto/query-activity-stats.dto';
 import { SearchUsersDto } from './dto/search-users.dto';
 
 const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -44,7 +47,10 @@ function auditCtx(req: any, method: string, endpoint: string) {
 
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly activitiesService: ActivitiesService,
+  ) {}
 
   // ─── Own profile (must come before :id routes!) ───────────────────────────
 
@@ -63,6 +69,17 @@ export class UsersController {
     @Req() req: { user: { id: number } },
   ) {
     return this.usersService.getMyEvents(req.user.id, query);
+  }
+
+  // GET /users/me/activities/stats — aggregated personal activity statistics
+  @Get('me/activities/stats')
+  @UseGuards(JwtGuard)
+  @Header('Cache-Control', 'no-store')
+  getMyActivityStats(
+    @Query() query: QueryActivityStatsDto,
+    @Req() req: { user: { id: number } },
+  ) {
+    return this.activitiesService.getUserStats(req.user.id, query);
   }
 
   // PUT /users/me
