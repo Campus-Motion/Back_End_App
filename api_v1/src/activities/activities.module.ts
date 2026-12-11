@@ -8,5 +8,6 @@ import { ActivitiesService } from './activities.service';
 @Module({
   controllers: [ActivitiesController],
   providers: [ActivitiesService, HeatmapsService, FitImportsService],
+  exports: [ActivitiesService],
 })
 export class ActivitiesModule {}

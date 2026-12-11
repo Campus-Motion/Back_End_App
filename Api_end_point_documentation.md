@@ -35,7 +35,7 @@ Example: `GET /events?limit=5&after=2026-04-01T00:00:00Z`
 | --------- | --------- | ------- | --------------------------------------------------------------------------- |
 | `limit`   | `integer` | `20`    | Max number of results to return (max: `100`)                                |
 | `offset`  | `integer` | `0`     | Number of results to skip (for page-based pagination)                       |
-| `cursor`  | `integer` | —       | ID of the last item seen (for cursor-based pagination, preferred for feeds) |
+| `cursor`  | `string` / `integer` | — | Pagination cursor from `meta.next_cursor` (opaque base64url keyset token on `GET /users/me/activities`; numeric ID on legacy cursor endpoints) |
 | `after`   | `ISO8601` | —       | Filter results after this timestamp                                         |
 | `before`  | `ISO8601` | —       | Filter results before this timestamp                                        |
 | `type`    | `string`  | —       | Filter by type (activities only: `run`, `walk`, etc.)                       |
@@ -199,6 +199,55 @@ List the events the current user joined with their account (`POST /events/:id/pa
 ```
 
 - **Errors:** `401` without a valid token, `400` for an invalid query parameter
+
+---
+
+#### `GET /users/me/activities`
+
+List the currently authenticated user's own activity history (both private and public). Strictly filtered to `user_id = req.user.id` — other members' public activities are never returned. Ordered by `(started_at DESC, id DESC)` with stable keyset cursor pagination.
+
+- **Access:** Authenticated
+- **Response headers:** `Cache-Control: no-store`
+- **Query params (all optional):**
+  - `limit` — integer from `1` to `100` (default `20`)
+  - `cursor` — opaque base64url keyset cursor returned as `meta.next_cursor` by the previous page
+  - `type` — activity type (`run`, `walk`, `cycle`, `hike`, `swim`, `triathlon`, `street_workout`, `fitness_trail`, `climbing`, `volleyball`, `basketball`, `soccer`, `badminton`, `tennis`, `golf`, `other`)
+  - `after` — strict ISO-8601 timestamp; returns activities with `started_at > after`
+  - `before` — strict ISO-8601 timestamp; returns activities with `started_at < before`
+  - `public` — boolean (`true` or `false`); filters by `is_public`
+- **Returns:** `200` — cursor-paginated envelope. Each item has the same activity fields as `GET /activities`. `meta.next_cursor` is `null` when `meta.has_more` is `false`.
+
+```json
+{
+  "data": [
+    {
+      "id": 42,
+      "title": "Morning Run",
+      "type": "run",
+      "user_id": 5,
+      "is_public": false,
+      "started_at": "2026-03-26T08:00:00Z",
+      "created_at": "2026-03-26T08:45:00Z",
+      "updated_at": null,
+      "duration": 42.5,
+      "distance_km": 8.4,
+      "elevation_gain_m": 120,
+      "elevation_loss_m": 115,
+      "waypoint_count": 320,
+      "source": "live",
+      "body": null,
+      "event_id": null
+    }
+  ],
+  "meta": {
+    "limit": 20,
+    "has_more": true,
+    "next_cursor": "eyJzdGFydGVkX2F0IjoiMjAyNi0wMy0yNlQwODowMDowMC4wMDAwMDBaIiwiaWQiOjQyfQ"
+  }
+}
+```
+
+- **Errors:** `401` without a valid token, `400` for any invalid or unknown query parameter (invalid `limit`, malformed `cursor`, unsupported `type`, invalid `after`/`before` timestamp, or non-boolean `public`)
 
 ---
 
@@ -478,8 +527,8 @@ View the audit log of all sensitive actions.
 Get activities visible to the current user (own + public).
 
 - **Access:** Authenticated
-- **RLS:** PostgreSQL automatically filters — returns own rows + rows where `is_public = true`
-- **Query params:** `limit`, `cursor`, `type`, `public`
+- **RLS:** PostgreSQL automatically filters — returns own rows + rows where `is_public = true`. For strictly personal activity history with cursor pagination and date filters, use `GET /users/me/activities`.
+- **Query params:** `limit`, `offset`, `type`, `public`
 - **Returns:** `200`
 
 ```json
