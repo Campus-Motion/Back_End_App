@@ -221,6 +221,34 @@ export class UsersService {
     });
   }
 
+  async getKeyEnvelope(userId: number) {
+    const [row] = await this.apiDb.begin(async (tx: any) => {
+      await tx`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
+      return tx`
+        SELECT key_envelope, updated_at
+        FROM user_key_envelopes
+        WHERE user_id = ${userId}
+      `;
+    });
+    if (!row) throw new NotFoundException('No key envelope stored');
+    return row;
+  }
+
+  async putKeyEnvelope(userId: number, keyEnvelope: string) {
+    const [row] = await this.apiDb.begin(async (tx: any) => {
+      await tx`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
+      return tx`
+        INSERT INTO user_key_envelopes (user_id, key_envelope, updated_at)
+        VALUES (${userId}, ${keyEnvelope}, NOW())
+        ON CONFLICT (user_id) DO UPDATE SET
+          key_envelope = EXCLUDED.key_envelope,
+          updated_at = NOW()
+        RETURNING key_envelope, updated_at
+      `;
+    });
+    return row;
+  }
+
   async upsertPreferences(userId: number, dto: UpdatePreferencesDto) {
     return this.apiDb.begin(async (tx: any) => {
       await tx`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;

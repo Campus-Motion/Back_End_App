@@ -27,6 +27,7 @@ import { photoUploadConfig } from '../common/multer/multer.config';
 import { UpdatePreferencesDto } from './dto/update-preference.dto';
 import { QueryEventDto } from '../events/dto/query-event.dto';
 import { SearchUsersDto } from './dto/search-users.dto';
+import { KeyEnvelopeDto } from './dto/key-envelope.dto';
 
 const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const uploadsRoot = join(__dirname, '..', '..', 'uploads');
@@ -107,6 +108,22 @@ export class UsersController {
   @UseGuards(JwtGuard)
   upsertPreferences(@Body() dto: UpdatePreferencesDto, @Req() req: any) {
     return this.usersService.upsertPreferences(req.user.id, dto);
+  }
+
+  // ─── Health data key envelope ───────────────────────────────────────────
+
+  // The app's password-wrapped health data key; 404 until the first sign-in
+  // that creates one.
+  @Get('me/key-envelope')
+  @UseGuards(JwtGuard)
+  getKeyEnvelope(@Req() req: any) {
+    return this.usersService.getKeyEnvelope(req.user.id);
+  }
+
+  @Put('me/key-envelope')
+  @UseGuards(JwtGuard)
+  putKeyEnvelope(@Body() dto: KeyEnvelopeDto, @Req() req: any) {
+    return this.usersService.putKeyEnvelope(req.user.id, dto.key_envelope);
   }
 
   // ─── Public profiles ──────────────────────────────────────────────────────

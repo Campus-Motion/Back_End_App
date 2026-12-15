@@ -55,6 +55,7 @@ export class AuthController {
       {
         current_password: dto.current_password,
         new_password: dto.new_password,
+        key_envelope: dto.key_envelope,
       },
       {
         ip: req.ip,

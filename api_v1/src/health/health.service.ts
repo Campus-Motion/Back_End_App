@@ -12,6 +12,9 @@ import { UpdateHealthDto } from './dto/update-health.dto';
 import { AuditContext } from '../auth/auth.service';
 import { HEALTH_RETENTION_YEARS } from './health-retention.service';
 
+/** client_key_version of records encrypted on the device: no plaintext kept. */
+export const ENCRYPTED_KEY_VERSION = 2;
+
 const SENSITIVE_FIELDS: (keyof UpdateHealthDto)[] = [
   'sensitive_data',
   'client_key_version',
@@ -131,7 +134,7 @@ export class HealthService {
         )
         SELECT
           ${user.id},
-          ${dto.born}::date,
+          ${dto.client_key_version >= ENCRYPTED_KEY_VERSION ? null : (dto.born ?? null)}::date,
           ${dto.sensitive_data},
           ${dto.client_key_version},
           ${dto.consent_given_at}::timestamp,
@@ -154,12 +157,7 @@ export class HealthService {
       action: 'health.create',
       target_id: record.id,
       newValue: {
-        fields_written: [
-          'born',
-          'sensitive_data',
-          'client_key_version',
-          'consent_given_at',
-        ],
+        fields_written: Object.keys(dto),
         client_key_version: dto.client_key_version,
         note: 'Sensitive data stored as E2EE ciphertext — values not logged',
       },
@@ -187,12 +185,17 @@ export class HealthService {
     const updated = await this.apiDb.begin(async (tx: any) => {
       await tx`SELECT set_config('app.current_user_id', ${String(user.id)}, true)`;
 
+      // An encrypted record (the version sent now, or already stored) keeps no
+      // plaintext health value.
+      const encrypted = tx`COALESCE(${dto.client_key_version ?? null}::integer, client_key_version, 1) >= ${ENCRYPTED_KEY_VERSION}`;
+
       const rows = await tx`
       UPDATE health_data SET
-        born                 = COALESCE(${dto.born ?? null}::date,         born),
-        weight_kg            = COALESCE(${dto.weight_kg ?? null},          weight_kg),
-        height_cm            = COALESCE(${dto.height_cm ?? null},          height_cm),
-        heart_rate_bpm       = COALESCE(${dto.heart_rate_bpm ?? null},     heart_rate_bpm),
+        born                 = CASE WHEN ${encrypted} THEN NULL
+                                    ELSE COALESCE(${dto.born ?? null}::date, born) END,
+        weight_kg            = CASE WHEN ${encrypted} THEN NULL ELSE weight_kg END,
+        height_cm            = CASE WHEN ${encrypted} THEN NULL ELSE height_cm END,
+        heart_rate_bpm       = CASE WHEN ${encrypted} THEN NULL ELSE heart_rate_bpm END,
         sensitive_data       = COALESCE(${dto.sensitive_data ?? null},     sensitive_data),
         client_key_version   = COALESCE(${dto.client_key_version ?? null}, client_key_version),
         measured_at          = NOW()

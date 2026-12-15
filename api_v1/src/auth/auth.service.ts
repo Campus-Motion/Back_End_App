@@ -218,7 +218,11 @@ export class AuthService {
 
   async changePassword(
     userId: number,
-    dto: { current_password: string; new_password: string },
+    dto: {
+      current_password: string;
+      new_password: string;
+      key_envelope?: string;
+    },
     ctx?: AuditContext,
   ) {
     // 1. Get current hash
@@ -245,11 +249,21 @@ export class AuthService {
       throw new UnauthorizedException('Current password is incorrect');
     }
 
-    // 3. Hash and update
+    // 3. Hash and update. The health data key envelope, re-wrapped with the
+    // new password, is saved in the same transaction: both or neither.
     const newHash = await argon2.hash(dto.new_password);
-    await this.sql`
-    UPDATE user_secret SET password_hash = ${newHash} WHERE id = ${userId}
-  `;
+    await this.sql.begin(async (tx: any) => {
+      await tx`UPDATE user_secret SET password_hash = ${newHash} WHERE id = ${userId}`;
+      if (dto.key_envelope === undefined) return;
+      await tx`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
+      await tx`
+        INSERT INTO user_key_envelopes (user_id, key_envelope, updated_at)
+        VALUES (${userId}, ${dto.key_envelope}, NOW())
+        ON CONFLICT (user_id) DO UPDATE SET
+          key_envelope = EXCLUDED.key_envelope,
+          updated_at = NOW()
+      `;
+    });
 
     await this.log({
       userId,
