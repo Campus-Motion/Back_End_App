@@ -116,7 +116,7 @@ function aggregateRows(
     total_elevation_loss_m: totalLoss !== null ? String(totalLoss) : null,
     longest_distance_km: longestDistance,
     longest_duration_minutes: longestDuration,
-    biggest_elevation_m:
+    biggest_total_climb_and_descent_m:
       biggestElevation !== null ? String(biggestElevation) : null,
   };
 }
@@ -150,16 +150,14 @@ function createInMemoryActivitiesDb(fixtures: FixtureActivity[]) {
       const type = String(values[valIndex++]);
       rows = rows.filter((row) => row.type === type);
     }
-    if (text.includes('AND started_at >= ?')) {
+    if (text.includes('AND started_at > ?')) {
       const after = values[valIndex++] as Date;
-      rows = rows.filter(
-        (row) => Date.parse(row.started_at) >= after.getTime(),
-      );
+      rows = rows.filter((row) => Date.parse(row.started_at) > after.getTime());
     }
-    if (text.includes('AND started_at <= ?')) {
+    if (text.includes('AND started_at < ?')) {
       const before = values[valIndex++] as Date;
       rows = rows.filter(
-        (row) => Date.parse(row.started_at) <= before.getTime(),
+        (row) => Date.parse(row.started_at) < before.getTime(),
       );
     }
 
@@ -303,7 +301,7 @@ describe('formatActivityStatsRow', () => {
         total_elevation_loss_m: '0',
         longest_distance_km: '10.5',
         longest_duration_minutes: '50.25',
-        biggest_elevation_m: '0',
+        biggest_total_climb_and_descent_m: '0',
       }),
     ).toEqual({
       activity_count: 3,
@@ -314,7 +312,7 @@ describe('formatActivityStatsRow', () => {
       total_elevation_loss_m: 0,
       longest_distance_km: 10.5,
       longest_duration_minutes: 50.25,
-      biggest_elevation_m: 0,
+      biggest_total_climb_and_descent_m: 0,
     });
   });
 });
@@ -459,7 +457,7 @@ describe('ActivitiesService.getUserStats', () => {
       total_elevation_loss_m: 500,
       longest_distance_km: 32.5,
       longest_duration_minutes: 90,
-      biggest_elevation_m: 800,
+      biggest_total_climb_and_descent_m: 800,
     });
 
     // User 99 has no own activities; user 9's public run must NOT leak into user 99's stats.
@@ -484,7 +482,7 @@ describe('ActivitiesService.getUserStats', () => {
       total_elevation_loss_m: 120,
       longest_distance_km: 10.25,
       longest_duration_minutes: 52.5,
-      biggest_elevation_m: 260,
+      biggest_total_climb_and_descent_m: 260,
     });
 
     // Manual zero-distance/duration activity counts toward activity_count but produces null records.
@@ -498,44 +496,51 @@ describe('ActivitiesService.getUserStats', () => {
       total_elevation_loss_m: null,
       longest_distance_km: null,
       longest_duration_minutes: null,
-      biggest_elevation_m: null,
+      biggest_total_climb_and_descent_m: null,
     });
 
     const hikeStats = await service.getUserStats(5, { type: 'hike' });
     expect(hikeStats).toEqual(EMPTY_ACTIVITY_STATS);
   });
 
-  it('filters inclusively by after and before on started_at rather than created_at', async () => {
+  it('filters exclusively by after and before on started_at rather than created_at', async () => {
     const { apiDb, adminDb, queries } =
       createInMemoryActivitiesDb(mixedFixtures);
     const service = new ActivitiesService(apiDb, adminDb);
 
     // Activity #1 has started_at=2026-03-01 (excluded) even though created_at=2026-03-10.
-    // Activity #2 has started_at=2026-03-10T07:30:00Z (included at lower boundary).
-    // Activity #3 has started_at=2026-03-15T16:00:00Z (included at upper boundary).
+    // Activity #2 has started_at=2026-03-10T07:30:00Z (strictly inside window -> included).
+    // Activity #3 has started_at=2026-03-15T16:00:00Z (exact upper boundary -> excluded).
     const ranged = await service.getUserStats(5, {
-      after: '2026-03-10T07:30:00Z',
+      after: '2026-03-10T07:29:59Z',
       before: '2026-03-15T16:00:00Z',
     });
 
     expect(ranged).toEqual({
-      activity_count: 2,
+      activity_count: 1,
       gps_activity_count: 1,
-      total_distance_km: 28.25,
-      total_duration_minutes: 97.5,
+      total_distance_km: 10.25,
+      total_duration_minutes: 52.5,
       total_elevation_gain_m: 140,
       total_elevation_loss_m: 120,
-      longest_distance_km: 18,
+      longest_distance_km: 10.25,
       longest_duration_minutes: 52.5,
-      biggest_elevation_m: 260,
+      biggest_total_climb_and_descent_m: 260,
     });
-    expect(queries[1].text).toContain('AND started_at >= ?');
-    expect(queries[1].text).toContain('AND started_at <= ?');
+    expect(queries[1].text).toContain('AND started_at > ?');
+    expect(queries[1].text).toContain('AND started_at < ?');
     expect(queries[1].values).toEqual([
       5,
-      new Date('2026-03-10T07:30:00Z'),
+      new Date('2026-03-10T07:29:59Z'),
       new Date('2026-03-15T16:00:00Z'),
     ]);
+
+    // Exact boundary values on both ends are excluded (exclusive bounds matching GET /users/me/activities).
+    const exactBoundaries = await service.getUserStats(5, {
+      after: '2026-03-10T07:30:00Z',
+      before: '2026-03-15T16:00:00Z',
+    });
+    expect(exactBoundaries).toEqual(EMPTY_ACTIVITY_STATS);
   });
 
   it('groups statistics by discipline in one SQL query when group_by=type is requested', async () => {
@@ -555,7 +560,7 @@ describe('ActivitiesService.getUserStats', () => {
           total_elevation_loss_m: 380,
           longest_distance_km: 32.5,
           longest_duration_minutes: 90,
-          biggest_elevation_m: 800,
+          biggest_total_climb_and_descent_m: 800,
         },
         other: {
           activity_count: 1,
@@ -566,7 +571,7 @@ describe('ActivitiesService.getUserStats', () => {
           total_elevation_loss_m: null,
           longest_distance_km: null,
           longest_duration_minutes: null,
-          biggest_elevation_m: null,
+          biggest_total_climb_and_descent_m: null,
         },
         run: {
           activity_count: 2,
@@ -577,7 +582,7 @@ describe('ActivitiesService.getUserStats', () => {
           total_elevation_loss_m: 120,
           longest_distance_km: 10.25,
           longest_duration_minutes: 52.5,
-          biggest_elevation_m: 260,
+          biggest_total_climb_and_descent_m: 260,
         },
       },
     });
@@ -604,6 +609,11 @@ describe('GET /users/me/activities/stats HTTP route', () => {
       providers: [
         { provide: UsersService, useValue: {} },
         { provide: ActivitiesService, useValue: { getUserStats } },
+        // The strategy checks the account is still active; every test user is.
+        {
+          provide: 'AUTH_DB',
+          useValue: () => Promise.resolve([{ '?column?': 1 }]),
+        },
         JwtStrategy,
       ],
     }).compile();
@@ -644,7 +654,7 @@ describe('GET /users/me/activities/stats HTTP route', () => {
       total_elevation_loss_m: 120,
       longest_distance_km: 10.25,
       longest_duration_minutes: 52.5,
-      biggest_elevation_m: 260,
+      biggest_total_climb_and_descent_m: 260,
     };
     getUserStats.mockResolvedValue(payload);
 

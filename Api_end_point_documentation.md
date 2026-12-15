@@ -35,7 +35,7 @@ Example: `GET /events?limit=5&after=2026-04-01T00:00:00Z`
 | --------- | --------- | ------- | --------------------------------------------------------------------------- |
 | `limit`   | `integer` | `20`    | Max number of results to return (max: `100`)                                |
 | `offset`  | `integer` | `0`     | Number of results to skip (for page-based pagination)                       |
-| `cursor`  | `integer` | —       | ID of the last item seen (for cursor-based pagination, preferred for feeds) |
+| `cursor`  | `string` / `integer` | — | Pagination cursor from `meta.next_cursor` (opaque base64url keyset token on `GET /users/me/activities`; numeric ID on legacy cursor endpoints) |
 | `after`   | `ISO8601` | —       | Filter results after this timestamp                                         |
 | `before`  | `ISO8601` | —       | Filter results before this timestamp                                        |
 | `type`    | `string`  | —       | Filter by type (activities only: `run`, `walk`, etc.)                       |
@@ -202,6 +202,55 @@ List the events the current user joined with their account (`POST /events/:id/pa
 
 ---
 
+#### `GET /users/me/activities`
+
+List the currently authenticated user's own activity history (both private and public). Strictly filtered to `user_id = req.user.id` — other members' public activities are never returned. Ordered by `(started_at DESC, id DESC)` with stable keyset cursor pagination.
+
+- **Access:** Authenticated
+- **Response headers:** `Cache-Control: no-store`
+- **Query params (all optional):**
+  - `limit` — integer from `1` to `100` (default `20`)
+  - `cursor` — opaque base64url keyset cursor returned as `meta.next_cursor` by the previous page
+  - `type` — activity type (`run`, `walk`, `cycle`, `hike`, `swim`, `triathlon`, `street_workout`, `fitness_trail`, `climbing`, `volleyball`, `basketball`, `soccer`, `badminton`, `tennis`, `golf`, `other`)
+  - `after` — strict ISO-8601 timestamp; returns activities with `started_at > after`
+  - `before` — strict ISO-8601 timestamp; returns activities with `started_at < before`
+  - `public` — boolean (`true` or `false`); filters by `is_public`
+- **Returns:** `200` — cursor-paginated envelope. Each item has the same activity fields as `GET /activities`. `meta.next_cursor` is `null` when `meta.has_more` is `false`.
+
+```json
+{
+  "data": [
+    {
+      "id": 42,
+      "title": "Morning Run",
+      "type": "run",
+      "user_id": 5,
+      "is_public": false,
+      "started_at": "2026-03-26T08:00:00Z",
+      "created_at": "2026-03-26T08:45:00Z",
+      "updated_at": null,
+      "duration": 42.5,
+      "distance_km": 8.4,
+      "elevation_gain_m": 120,
+      "elevation_loss_m": 115,
+      "waypoint_count": 320,
+      "source": "live",
+      "body": null,
+      "event_id": null
+    }
+  ],
+  "meta": {
+    "limit": 20,
+    "has_more": true,
+    "next_cursor": "eyJzdGFydGVkX2F0IjoiMjAyNi0wMy0yNlQwODowMDowMC4wMDAwMDBaIiwiaWQiOjQyfQ"
+  }
+}
+```
+
+- **Errors:** `401` without a valid token, `400` for any invalid or unknown query parameter (invalid `limit`, malformed `cursor`, unsupported `type`, invalid `after`/`before` timestamp, or non-boolean `public`)
+
+---
+
 #### `GET /users/me/activities/stats`
 
 Compute aggregated personal activity statistics directly in PostgreSQL from the `activities` summary columns (without reading `activity_waypoints`). Strictly scoped to the authenticated user (`user_id = req.user.id`); other users' public activities are never included.
@@ -210,8 +259,8 @@ Compute aggregated personal activity statistics directly in PostgreSQL from the 
 - **Response headers:** `Cache-Control: no-store`
 - **Query params (all optional):**
   - `type` — filter by a single `activity_type` discipline (`run`, `walk`, `cycle`, `hike`, `swim`, `triathlon`, `street_workout`, `fitness_trail`, `climbing`, `volleyball`, `basketball`, `soccer`, `badminton`, `tennis`, `golf`, `other`)
-  - `after` — ISO-8601 timestamp lower bound on `started_at` (inclusive: `started_at >= after`)
-  - `before` — ISO-8601 timestamp upper bound on `started_at` (inclusive: `started_at <= before`)
+  - `after` — strict ISO-8601 timestamp lower bound on `started_at` (exclusive: `started_at > after`, aligned with `GET /users/me/activities`)
+  - `before` — strict ISO-8601 timestamp upper bound on `started_at` (exclusive: `started_at < before`, aligned with `GET /users/me/activities`)
   - `group_by` — set to `type` to return one stats object per discipline in a single request
 - **Returns:** `200`
 
@@ -227,11 +276,11 @@ Default (ungrouped):
   "total_elevation_loss_m": 120,
   "longest_distance_km": 10.25,
   "longest_duration_minutes": 52.5,
-  "biggest_elevation_m": 260
+  "biggest_total_climb_and_descent_m": 260
 }
 ```
 
-When no activities match, counts and distance/duration totals are `0`, and elevation totals and personal records (`total_elevation_gain_m`, `total_elevation_loss_m`, `longest_distance_km`, `longest_duration_minutes`, `biggest_elevation_m`) are `null`. `gps_activity_count` counts rows with `waypoint_count >= 2`, and `biggest_elevation_m` is the maximum single-activity absolute elevation (`elevation_gain_m + elevation_loss_m`).
+When no activities match, counts and distance/duration totals are `0`, and elevation totals and personal records (`total_elevation_gain_m`, `total_elevation_loss_m`, `longest_distance_km`, `longest_duration_minutes`, `biggest_total_climb_and_descent_m`) are `null`. `gps_activity_count` counts rows with `waypoint_count >= 2`, and `biggest_total_climb_and_descent_m` is the maximum single-activity total climb and descent (`elevation_gain_m + elevation_loss_m`).
 
 With `group_by=type`:
 
@@ -247,7 +296,7 @@ With `group_by=type`:
       "total_elevation_loss_m": 380,
       "longest_distance_km": 32.5,
       "longest_duration_minutes": 90,
-      "biggest_elevation_m": 800
+      "biggest_total_climb_and_descent_m": 800
     },
     "run": {
       "activity_count": 2,
@@ -258,7 +307,7 @@ With `group_by=type`:
       "total_elevation_loss_m": 120,
       "longest_distance_km": 10.25,
       "longest_duration_minutes": 52.5,
-      "biggest_elevation_m": 260
+      "biggest_total_climb_and_descent_m": 260
     }
   }
 }
@@ -408,7 +457,11 @@ Create or update the current user's activity preferences. All fields are optiona
 
 #### `DELETE /users/me`
 
-Request account deletion (RGPD right to erasure). Sets `deletion_requested_at` — does not hard-delete immediately.
+Request account deletion (RGPD right to erasure). Sets `deletion_requested_at`. From that moment:
+
+- the account can no longer sign in (`401 This account is scheduled for deletion`, only after a correct password) and its existing tokens stop working;
+- other members no longer see it in `GET /users/{id}` (`404`), followers, following, search, or as a follow target;
+- after a grace period of 30 days (`ACCOUNT_DELETION_GRACE_DAYS`, default 30) a job erases the account for good. It runs at API start and every 24 hours. Credentials, health data, activities, routes, follows, preferences, comments, likes, notifications and uploaded photos are removed. Events and news the member wrote stay with no author. The audit log keeps one `user.delete` entry with the user id and no name or email.
 
 - **Access:** Authenticated (own account only)
 - **Returns:** `200`
@@ -546,8 +599,8 @@ View the audit log of all sensitive actions.
 Get activities visible to the current user (own + public).
 
 - **Access:** Authenticated
-- **RLS:** PostgreSQL automatically filters — returns own rows + rows where `is_public = true`
-- **Query params:** `limit`, `cursor`, `type`, `public`
+- **RLS:** PostgreSQL automatically filters — returns own rows + rows where `is_public = true`. For strictly personal activity history with cursor pagination and date filters, use `GET /users/me/activities`.
+- **Query params:** `limit`, `offset`, `type`, `public`
 - **Returns:** `200`
 
 ```json
@@ -693,6 +746,30 @@ Get the GPS route of an activity.
 
 - **Access:** Authenticated (owner, or public activity)
 - **Returns:** `200` — ordered array of waypoints
+
+---
+
+### Routes
+
+#### `POST /routes/generate`
+
+Generate up to three running loops around Lausanne for a distance and a difficulty.
+
+- **Access:** Authenticated
+- **Body:** _`start` is optional; without it the loops start inside EPFL_
+
+```json
+{
+  "distance_km": 5,
+  "difficulty": "moderate",
+  "start": { "latitude": 46.5191, "longitude": 6.5668 }
+}
+```
+
+- **Validation:** `distance_km` 1 to 12; `difficulty` is `easy`, `moderate` or `hard`
+- **Returns:** `200` — `{ "data": [ ...routes ] }`. Each route has `id`, `length_km`, `gain_m`, `loss_m`, `mean_difficulty`, `max_grade_pct`, `overlap_pct`, `busy_road_pct`, `path` (list of `[latitude, longitude]`) and `difficulty` (one value per step of `path`, from 0 to 1). The list is empty when the start is outside the covered area.
+- **Errors:** `400` invalid body, `503` planner busy or unavailable (retry shortly)
+- **Privacy:** the start location is used for this request only and is not stored or logged
 
 ---
 
@@ -1409,6 +1486,7 @@ Delete a location. Will fail if the location is currently referenced by an event
 | `v1.0`  | 2026-03-26 | Initial release — auth, activities, events, news                            |
 | `v1.1`  | 2026-03-31 | Added social features: likes, comments, follows, notifications              |
 | `v1.2`  | 2026-04-01 | Added admin endpoints, photo uploads, query parameters, pagination envelope |
+| `v1.3`  | 2026-12-10 | Added `POST /routes/generate` (route planner service)                       |
 
 ## Personal heatmap
 

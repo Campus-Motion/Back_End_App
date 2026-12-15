@@ -1,5 +1,9 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type postgres from 'postgres';
+import {
+  decodeActivityCursor,
+  encodeActivityCursor,
+} from '../../src/activities/activity-cursor';
 import {
   ActivitiesService,
   ActivityRow,
@@ -506,5 +510,141 @@ describe('ActivitiesService', () => {
       waypoints: [],
     });
     expect(queries).toHaveLength(2);
+  });
+
+  it('findMine filters strictly by user_id, orders by (started_at DESC, id DESC), and returns next_cursor when has_more is true', async () => {
+    const { apiDb, adminDb, queries } = createMockDb([
+      [], // set_config
+      [
+        {
+          ...makeRow({
+            id: 30,
+            user_id: 5,
+            started_at: '2026-11-26T08:00:00.654321Z',
+            duration: '45.5',
+            distance_km: '12.345',
+          }),
+          cursor_started_at: '2026-11-26T08:00:00.654321Z',
+        },
+        {
+          ...makeRow({
+            id: 29,
+            user_id: 5,
+            started_at: '2026-11-25T08:00:00.123456Z',
+            is_public: true,
+          }),
+          cursor_started_at: '2026-11-25T08:00:00.123456Z',
+        },
+        {
+          ...makeRow({
+            id: 28,
+            user_id: 5,
+            started_at: '2026-11-24T08:00:00.000000Z',
+          }),
+          cursor_started_at: '2026-11-24T08:00:00.000000Z',
+        },
+      ],
+    ]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    const page = await service.findMine(5, { limit: 2 });
+
+    expect(page.data).toHaveLength(2);
+    expect(page.data.map((a) => a.id)).toEqual([30, 29]);
+    expect(page.data[0].duration).toBe(45.5);
+    expect(page.data[0].distance_km).toBe(12.345);
+    expect(page.data[0]).not.toHaveProperty('cursor_started_at');
+    expect(page.meta.limit).toBe(2);
+    expect(page.meta.has_more).toBe(true);
+    expect(page.meta.next_cursor).toBeTruthy();
+    expect(decodeActivityCursor(page.meta.next_cursor!)).toEqual({
+      startedAt: '2026-11-25T08:00:00.123456Z',
+      id: 29,
+    });
+
+    expect(queries[0].text).toContain("set_config('app.current_user_id'");
+    expect(queries[0].values).toEqual(['5']);
+    expect(queries[1].text).toContain('WHERE user_id = ?');
+    expect(queries[1].text).toContain('ORDER BY started_at DESC, id DESC');
+    expect(queries[1].text).toContain('LIMIT ?');
+    expect(queries[1].values).toEqual([5, 3]);
+  });
+
+  it('findMine returns has_more=false and next_cursor=null when row count equals limit', async () => {
+    const { apiDb, adminDb } = createMockDb([
+      [],
+      [
+        {
+          ...makeRow({ id: 2, user_id: 5 }),
+          cursor_started_at: '2026-11-26T08:00:00.000000Z',
+        },
+        {
+          ...makeRow({ id: 1, user_id: 5 }),
+          cursor_started_at: '2026-11-25T08:00:00.000000Z',
+        },
+      ],
+    ]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    const page = await service.findMine(5, { limit: 2 });
+    expect(page.data).toHaveLength(2);
+    expect(page.meta).toEqual({
+      limit: 2,
+      has_more: false,
+      next_cursor: null,
+    });
+  });
+
+  it('findMine binds type, public, after, before, and keyset cursor filters together', async () => {
+    const cursor = encodeActivityCursor({
+      startedAt: '2026-11-25T08:00:00.123456Z',
+      id: 29,
+    });
+    const { apiDb, adminDb, queries } = createMockDb([[], []]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    const page = await service.findMine(5, {
+      limit: 10,
+      cursor,
+      type: 'run',
+      public: false,
+      after: '2026-11-01T00:00:00Z',
+      before: '2026-12-01T00:00:00Z',
+    });
+
+    expect(page).toEqual({
+      data: [],
+      meta: { limit: 10, has_more: false, next_cursor: null },
+    });
+
+    const selectQuery = queries[1];
+    expect(selectQuery.text).toContain('WHERE user_id = ?');
+    expect(selectQuery.text).toContain('AND type = ?');
+    expect(selectQuery.text).toContain('AND is_public = ?');
+    expect(selectQuery.text).toContain('AND started_at > ?::timestamptz');
+    expect(selectQuery.text).toContain('AND started_at < ?::timestamptz');
+    expect(selectQuery.text).toContain(
+      'AND (started_at, id) < (?::timestamptz, ?)',
+    );
+    expect(selectQuery.values).toEqual([
+      5,
+      'run',
+      false,
+      '2026-11-01T00:00:00Z',
+      '2026-12-01T00:00:00Z',
+      '2026-11-25T08:00:00.123456Z',
+      29,
+      11,
+    ]);
+  });
+
+  it('findMine rejects a malformed cursor with BadRequestException before querying the DB', async () => {
+    const { apiDb, adminDb, queries } = createMockDb([]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    await expect(
+      service.findMine(5, { cursor: 'not-valid-cursor' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(queries).toHaveLength(0);
   });
 });

@@ -28,6 +28,7 @@ import { photoUploadConfig } from '../common/multer/multer.config';
 import { UpdatePreferencesDto } from './dto/update-preference.dto';
 import { QueryEventDto } from '../events/dto/query-event.dto';
 import { ActivitiesService } from '../activities/activities.service';
+import { QueryActivitiesDto } from '../activities/dto/query-activities.dto';
 import { QueryActivityStatsDto } from '../activities/dto/query-activity-stats.dto';
 import { SearchUsersDto } from './dto/search-users.dto';
 
@@ -69,6 +70,17 @@ export class UsersController {
     @Req() req: { user: { id: number } },
   ) {
     return this.usersService.getMyEvents(req.user.id, query);
+  }
+
+  // GET /users/me/activities — authenticated user's own activity history
+  @Get('me/activities')
+  @UseGuards(JwtGuard)
+  @Header('Cache-Control', 'no-store')
+  getMyActivities(
+    @Query() query: QueryActivitiesDto,
+    @Req() req: { user: { id: number } },
+  ) {
+    return this.activitiesService.findMine(req.user.id, query);
   }
 
   // GET /users/me/activities/stats — aggregated personal activity statistics

@@ -65,7 +65,7 @@ export interface ActivityStatsRow {
   total_elevation_loss_m: number | string | null;
   longest_distance_km: number | string | null;
   longest_duration_minutes: number | string | null;
-  biggest_elevation_m: number | string | null;
+  biggest_total_climb_and_descent_m: number | string | null;
 }
 
 export interface ActivityStatsBucket {
@@ -77,7 +77,7 @@ export interface ActivityStatsBucket {
   total_elevation_loss_m: number | null;
   longest_distance_km: number | null;
   longest_duration_minutes: number | null;
-  biggest_elevation_m: number | null;
+  biggest_total_climb_and_descent_m: number | null;
 }
 
 export interface GroupedActivityStatsResponse {
@@ -97,7 +97,7 @@ export const EMPTY_ACTIVITY_STATS: ActivityStatsBucket = {
   total_elevation_loss_m: null,
   longest_distance_km: null,
   longest_duration_minutes: null,
-  biggest_elevation_m: null,
+  biggest_total_climb_and_descent_m: null,
 };
 
 const EARTH_RADIUS_KM = 6371.0;
@@ -173,7 +173,9 @@ export function formatActivityStatsRow(
     total_elevation_loss_m: toRoundedInt(row.total_elevation_loss_m),
     longest_distance_km: toRoundedNumber(row.longest_distance_km),
     longest_duration_minutes: toRoundedNumber(row.longest_duration_minutes),
-    biggest_elevation_m: toRoundedInt(row.biggest_elevation_m),
+    biggest_total_climb_and_descent_m: toRoundedInt(
+      row.biggest_total_climb_and_descent_m,
+    ),
   };
 }
 

@@ -16,7 +16,9 @@ import {
   formatActivityRow,
   formatActivityStatsRow,
 } from './activity-metrics';
+import { decodeActivityCursor, encodeActivityCursor } from './activity-cursor';
 import { CreateActivityDto } from './dto/create-activities.dto';
+import { QueryActivitiesDto } from './dto/query-activities.dto';
 import { QueryActivityStatsDto } from './dto/query-activity-stats.dto';
 import { UpdateActivityDto } from './dto/update-activity.dto';
 
@@ -27,6 +29,19 @@ export type {
   ActivityStatsResponse,
   ActivityStatsRow,
 };
+
+interface ActivityCursorRow extends ActivityRow {
+  cursor_started_at?: string;
+}
+
+export interface PersonalActivitiesPage {
+  data: ActivityResponse[];
+  meta: {
+    limit: number;
+    has_more: boolean;
+    next_cursor: string | null;
+  };
+}
 
 @Injectable()
 export class ActivitiesService {
@@ -74,7 +89,7 @@ export class ActivitiesService {
         COALESCE(elevation_gain_m, 0)::bigint + COALESCE(elevation_loss_m, 0)::bigint
       ) FILTER (
         WHERE elevation_gain_m IS NOT NULL OR elevation_loss_m IS NOT NULL
-      ) AS biggest_elevation_m
+      ) AS biggest_total_climb_and_descent_m
     `;
   }
 
@@ -99,8 +114,8 @@ export class ActivitiesService {
           FROM activities
           WHERE user_id = ${userId}
             ${type ? sql`AND type = ${type}` : sql``}
-            ${after ? sql`AND started_at >= ${after}` : sql``}
-            ${before ? sql`AND started_at <= ${before}` : sql``}
+            ${after ? sql`AND started_at > ${after}` : sql``}
+            ${before ? sql`AND started_at < ${before}` : sql``}
           GROUP BY type
           ORDER BY type ASC
         `;
@@ -117,10 +132,75 @@ export class ActivitiesService {
         FROM activities
         WHERE user_id = ${userId}
           ${type ? sql`AND type = ${type}` : sql``}
-          ${after ? sql`AND started_at >= ${after}` : sql``}
-          ${before ? sql`AND started_at <= ${before}` : sql``}
+          ${after ? sql`AND started_at > ${after}` : sql``}
+          ${before ? sql`AND started_at < ${before}` : sql``}
       `;
       return formatActivityStatsRow(row);
+    });
+  }
+
+  private stripCursorMetadata(row: ActivityCursorRow): ActivityRow {
+    const copy: Partial<ActivityCursorRow> = { ...row };
+    delete copy.cursor_started_at;
+    return copy as ActivityRow;
+  }
+
+  async findMine(
+    userId: number,
+    query: QueryActivitiesDto = {},
+  ): Promise<PersonalActivitiesPage> {
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const parsedCursor =
+      query.cursor !== undefined ? decodeActivityCursor(query.cursor) : null;
+
+    return this.api_db.begin(async (transaction) => {
+      const sql = transaction as unknown as postgres.Sql;
+      await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
+
+      const rows = await sql<ActivityCursorRow[]>`
+        SELECT
+          ${this.activityColumns()},
+          to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_started_at
+        FROM activities
+        WHERE user_id = ${userId}
+        ${query.type ? sql`AND type = ${query.type}` : sql``}
+        ${query.public !== undefined ? sql`AND is_public = ${query.public}` : sql``}
+        ${query.after ? sql`AND started_at > ${query.after}::timestamptz` : sql``}
+        ${query.before ? sql`AND started_at < ${query.before}::timestamptz` : sql``}
+        ${
+          parsedCursor
+            ? sql`AND (started_at, id) < (${parsedCursor.startedAt}::timestamptz, ${parsedCursor.id})`
+            : sql``
+        }
+        ORDER BY started_at DESC, id DESC
+        LIMIT ${limit + 1}
+      `;
+
+      const hasMore = rows.length > limit;
+      const pageRows = hasMore ? rows.slice(0, limit) : rows;
+      const lastRow = pageRows[pageRows.length - 1];
+      const nextCursor =
+        hasMore && lastRow
+          ? encodeActivityCursor({
+              startedAt:
+                lastRow.cursor_started_at ??
+                (lastRow.started_at instanceof Date
+                  ? lastRow.started_at.toISOString()
+                  : String(lastRow.started_at)),
+              id: lastRow.id,
+            })
+          : null;
+
+      return {
+        data: pageRows.map((row) =>
+          this.formatActivity(this.stripCursorMetadata(row)),
+        ),
+        meta: {
+          limit,
+          has_more: hasMore,
+          next_cursor: nextCursor,
+        },
+      };
     });
   }
 
