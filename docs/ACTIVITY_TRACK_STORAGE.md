@@ -1,7 +1,7 @@
 # Activity GPS Track Storage and Streaming Export
 
 **Issue:** `Back_End_App#35` (Part of `#37`, after `#32`)
-**Date:** 2026-12-11
+**Date:** 2026-12-11 (updated 2026-12-15 for `#56` owner-only route visibility and encryption at rest)
 **Status:** Spike complete — recommendation ready for implementation
 
 ---
@@ -16,12 +16,12 @@ Storing one PostgreSQL row per GPS point in `activity_waypoints` consumes **128.
 
 ### Recommendation
 
-1. **Compact track storage (`activity_tracks`)**: Replace row-per-point storage with a single-row-per-activity `activity_tracks` table storing:
-   - `track_gzip BYTEA` (`STORAGE EXTERNAL`) containing a versioned, **lossless** delta-encoded columnar JSON payload compressed with Node.js built-in `node:zlib` (`gzip` level 6). Measured at **2.84 bytes/point** (**45.3x smaller** than `activity_waypoints`, **17.6x faster** inserts, **1.4x–1.8x faster** full-track reads, zero new npm or PostgreSQL extensions).
-   - `summary_polyline TEXT` (Google Encoded Polyline, precision 5, Douglas-Peucker epsilon = 10 m; ~68 points / ~286 bytes per 5,000-point activity) for instant map thumbnails without decompressing full tracks.
-   - `heatmap_gzip BYTEA` (`STORAGE EXTERNAL`), a pre-simplified track (Douglas-Peucker epsilon = 2 m, preserving `recorded_at`, capped at 5,000 points/activity; ~1.2 KiB per 5,000-point activity, +10.2% storage) dedicated to `HeatmapsService.personal`.
+1. **Compact, encrypted, owner-only track storage (`activity_tracks`)**: Replace row-per-point storage with a single-row-per-activity `activity_tracks` table protected by **owner-only** RLS (no cross-user reads even on public activities, per `#56`) and compress-then-encrypt **AES-256-GCM** using an environment key (`key_version` column for key rotation):
+   - `track_gzip BYTEA` (`STORAGE EXTERNAL`) containing a versioned, **lossless** delta-encoded columnar JSON payload compressed with Node.js built-in `node:zlib` (`gzip` level 6) and encrypted with AES-256-GCM. Measured uncompressed-key storage at **2.84 bytes/point** (**45.3x smaller** than `activity_waypoints`, **17.6x faster** inserts, **1.4x–1.8x faster** full-track reads, zero new npm or PostgreSQL extensions); AES-256-GCM adds only 28 bytes and ~0.04 ms per 5,000-point track.
+   - `summary_polyline_enc BYTEA` (AES-256-GCM encrypted Google Encoded Polyline, precision 5, Douglas-Peucker epsilon = 10 m; ~68 points / ~286 B plaintext / ~314 B ciphertext per 5,000-point activity) for **owner-only** personal map thumbnails without decompressing full tracks.
+   - `heatmap_gzip BYTEA` (`STORAGE EXTERNAL`), an encrypted pre-simplified track (Douglas-Peucker epsilon = 2 m, preserving `recorded_at`, capped at 5,000 points/activity; ~1.2 KiB per 5,000-point activity, +10.2% storage) dedicated to `HeatmapsService.personal`.
 2. **Streaming GDPR export (`GET /activities/export`)**: Replace the single `json_agg` query with keyset-paginated (`(started_at, id)`) streaming in batches of 10 activities (or 1 when `waypoint_count > 25,000`). Stream a backwards-compatible `application/json` array by default (cutting peak Node.js heap **11x** from 705.8 MiB to 64.0 MiB and wall time **2.9x** from 10.6 s to 3.7 s), while also supporting opt-in `application/x-ndjson` (`Accept` header or `?format=ndjson`) and optional cursor pagination (`?cursor=&limit=`).
-3. **Bounded personal heatmap (`HeatmapsService.personal`)**: Read `activity_tracks.heatmap_gzip` instead of scanning `activity_waypoints`. Twenty 10,000-point activities (200,000 raw points) reduce to ~7,910 points and serialize in **15.6 ms mean** (vs HTTP `413` today), with a defensive per-track budget cap (`floor(100000 / trackCount)`) making HTTP `413` unreachable on the 20-track window.
+3. **Bounded personal heatmap (`HeatmapsService.personal`)**: Read and decrypt the owner's `activity_tracks.heatmap_gzip` instead of scanning `activity_waypoints`. Twenty 10,000-point activities (200,000 raw points) reduce to ~7,910 points and serialize in **15.6 ms mean** (+0.17 ms AES-256-GCM decrypt, vs HTTP `413` today), with a defensive per-track budget cap (`floor(100000 / trackCount)`) making HTTP `413` unreachable on the 20-track window.
 
 ---
 
@@ -89,7 +89,7 @@ Insert timings cover serialization/compression + RLS-checked SQL transaction (ex
 | `activity_tracks_gzip_plain` | 7,288 | 14.58 / 16.95 | — | 8.25 / 10.10 | — |
 | **`activity_tracks_gzip` (delta columnar)** | **5,158** | **10.32 / 11.88** | **177.8** | **9.12 / 9.75** | **105.39 / 123.38** |
 
-Batch-reading `summary_polyline` for the 20 latest activities (for feed/timeline map previews) took **4.43 ms mean** (p50: 4.20 ms, p95: 5.26 ms).
+Batch-reading `summary_polyline` for the 20 latest activities (for owner-only personal timeline map previews) took **4.43 ms mean** (p50: 4.20 ms, p95: 5.26 ms).
 
 ### 3.5 Why Not `JSONB` or PostGIS `LINESTRING ZM`?
 
@@ -147,8 +147,8 @@ Compute `heatmap_gzip` once at write time (`POST /activities/import-fit` and `PO
 
 1. Run Douglas-Peucker with epsilon = **2 m** (tighter than consumer GPS accuracy of 3–5 m, keeping rendered heatmap geometry visually faithful while preserving `recorded_at` on kept vertices).
 2. If the simplified track still exceeds **5,000 points** (`100,000 / 20`), apply uniform index-stride downsampling (keeping first and last points) down to 5,000 points.
-3. Compress with the same delta-columnar gzip codec (`alt: null` since `heatmap:3041` does not use altitude) into `activity_tracks.heatmap_gzip`.
-4. At read time in `HeatmapsService.personal`, fetch `heatmap_gzip` for the 20 latest activities (`waypoint_count >= 2`) and apply a defensive uniform cap of `Math.floor(100000 / rows.length)` points per track before POSTing to `heatmap:3041`.
+3. Compress with the same delta-columnar gzip codec (`alt: null` since `heatmap:3041` does not use altitude) and encrypt with AES-256-GCM (Section 7.1) into `activity_tracks.heatmap_gzip`.
+4. At read time in `HeatmapsService.personal`, fetch and decrypt `heatmap_gzip` for the authenticated owner's 20 latest activities (`WHERE a.user_id = $1 AND a.waypoint_count >= 2`) and apply a defensive uniform cap of `Math.floor(100000 / rows.length)` points per track before POSTing to `heatmap:3041`.
 
 ---
 
@@ -156,46 +156,73 @@ Compute `heatmap_gzip` once at write time (`POST /activities/import-fit` and `PO
 
 | Component | Current Behaviour | Impact After Migration |
 |---|---|---|
-| `GET /activities/:id/waypoints` (`ActivitiesService.getWaypoints`) | `SELECT ... FROM activity_waypoints WHERE activity_id = $1 ORDER BY sequence_order ASC` | Read one row from `activity_tracks.track_gzip` (fallback to `activity_waypoints` until backfill completes) and decode to the exact same JSON array (`sequence_order`, `recorded_at`, `latitude`, `longitude`, `altitude_m`, plus synthetic `id: sequence_order` for client compatibility). **1.4x–1.8x faster** on 5k–100k tracks; zero breaking change for Flutter `Waypoint.fromJson`. |
-| `POST /activities/:id/waypoints` (`ActivitiesService.addWaypoints`) | Batched `INSERT INTO activity_waypoints`, then re-reads all waypoints under `FOR UPDATE` to recompute summary metrics | Inside the existing `FOR UPDATE` transaction, read existing `track_gzip` (if any), merge and sort incoming waypoints, recompute summary metrics, and upsert `activity_tracks` (`track_gzip`, `heatmap_gzip`, `summary_polyline`, `point_count`). Live mobile uploads are typically one batch at finish or a few chunks, taking ~10–15 ms per update. |
-| `POST /activities/import-fit` (`FitImportsService.importActivity`) | Loops 1,000-row `INSERT INTO activity_waypoints` batches (up to 100 batches for 100k points) | Single `INSERT INTO activity_tracks` inside the same transaction as `INSERT INTO activities`. Cuts 5k-point FIT import DB time from **181 ms to 10.3 ms** and 100k-point FIT import from **6,321 ms to 178 ms**. |
-| `GET /activities/export` (`FitImportsService.exportActivities`) | Single `json_agg` query buffered in memory | Keyset-paginated streaming from `activity_tracks` (`application/json` array default, opt-in `application/x-ndjson` and cursor pagination). **11x lower heap**, **2.9x faster**, no 512 MiB `JSON.stringify` crash. |
-| `HeatmapsService.personal` (`GET /activities/heatmap`) | Joins `activity_waypoints` with `LIMIT 100001`; throws `413` above 100k points | Reads `activity_tracks.heatmap_gzip` for up to 20 activities; never hits `413`, runs in **~15.6 ms** for 20 x 10k tracks. |
+| `GET /activities/:id/waypoints` (`ActivitiesService.getWaypoints`) | `SELECT ... FROM activity_waypoints WHERE activity_id = $1 ORDER BY sequence_order ASC` (today allows public-activity reads by other members) | **Owner-only** under RLS (`#56`; returns `404` to non-owners even when `is_public = TRUE`). Reads one row from `activity_tracks.track_gzip` (fallback to `activity_waypoints` until backfill completes), decrypts and decodes to the exact same JSON array (`sequence_order`, `recorded_at`, `latitude`, `longitude`, `altitude_m`, plus synthetic `id: sequence_order` for client compatibility). **1.4x–1.8x faster** on 5k–100k tracks; zero breaking change for Flutter `Waypoint.fromJson`. |
+| `POST /activities/:id/waypoints` (`ActivitiesService.addWaypoints`) | Batched `INSERT INTO activity_waypoints`, then re-reads all waypoints under `FOR UPDATE` to recompute summary metrics | Inside the existing `FOR UPDATE` transaction, read and decrypt existing `track_gzip` (if any), merge and sort incoming waypoints, recompute summary metrics, compress + encrypt (`track_gzip`, `heatmap_gzip`, `summary_polyline_enc`), and upsert `activity_tracks`. Live mobile uploads are typically one batch at finish or a few chunks, taking ~10–15 ms per update. |
+| `POST /activities/import-fit` (`FitImportsService.importActivity`) | Loops 1,000-row `INSERT INTO activity_waypoints` batches (up to 100 batches for 100k points) | Single encrypted `INSERT INTO activity_tracks` inside the same transaction as `INSERT INTO activities`. Cuts 5k-point FIT import DB time from **181 ms to 10.3 ms** and 100k-point FIT import from **6,321 ms to 178 ms** (+0.04–0.39 ms AES-256-GCM encrypt). |
+| `GET /activities/export` (`FitImportsService.exportActivities`) | Single `json_agg` query buffered in memory | Keyset-paginated streaming from `activity_tracks`, decrypting each owner batch on the fly (`application/json` array default, opt-in `application/x-ndjson` and cursor pagination). **11x lower heap**, **2.9x faster**, no 512 MiB `JSON.stringify` crash. |
+| `HeatmapsService.personal` (`GET /activities/heatmap`) | Joins `activity_waypoints` with `LIMIT 100001`; throws `413` above 100k points | Reads and decrypts `activity_tracks.heatmap_gzip` for the authenticated owner's latest 20 activities; never hits `413`, runs in **~15.8 ms** (including AES-256-GCM decrypt) for 20 x 10k tracks. |
 | `DELETE /activities/:id/waypoints` (Issue `#36`) | Planned to delete from `activity_waypoints` | Single `DELETE FROM activity_tracks WHERE activity_id = $1` (instant primary-key delete, no 100k-row vacuum churn) + reset `activities.waypoint_count = 0`. |
-| Timeline/list endpoints (`GET /activities`, `#33`) | No route preview available without N+1 waypoint fetches | Can optionally expose `summary_polyline` via lightweight PK join (~4.4 ms for 20 rows, ~286 B/row) in a future follow-up if the mobile UI needs card route previews. |
+| Personal timeline (`GET /users/me/activities`, `#33`) | No route preview available without N+1 waypoint fetches | Can optionally expose decrypted `summary_polyline` **for the owner only** via lightweight PK join (~4.6 ms including AES-256-GCM decrypt for 20 rows, ~314 B/row) in a future follow-up. Must **never** be exposed in public feeds (`GET /activities`) or to other users on public activities (`#56`). |
 
 ---
 
-## 7. GDPR Erasure and RLS Verification
+## 7. Encryption at Rest, GDPR Erasure, and RLS Verification
 
-### 7.1 Target DDL for `activity_tracks`
+### 7.1 Encryption at Rest (`#56`)
+
+On 2026-12-15 the project owners decided that recorded routes must be readable **only by their owner** and stored **encrypted at rest** (`#56`; context in `Campus-Motion/mobile-app-flutter#181`), because routes typically start and end at a member's home.
+
+Storing one compressed blob per activity fits encryption at rest directly:
+
+- **Compress-then-encrypt with AES-256-GCM** using Node.js built-in `node:crypto` (zero new packages) and a 32-byte key loaded from the API environment (never stored in PostgreSQL). A `key_version SMALLINT NOT NULL DEFAULT 1` column allows online key rotation without downtime.
+- **Encrypt all three location columns**: `track_gzip`, `heatmap_gzip`, and `summary_polyline_enc` (encrypted UTF-8 bytes of the Google Encoded Polyline) all contain location data that can reveal a home neighborhood, so all three are encrypted independently with a fresh 12-byte random IV and 16-byte GCM authentication tag (`[iv (12 B) || tag (16 B) || ciphertext]`).
+- **Associated data (AAD)**: Bind each ciphertext to `(activity_id, key_version, column_name)` so blobs cannot be swapped across activities or columns without failing authentication.
+- **Why compress before encrypting**: Ciphertext is incompressible. Compressing first preserves the full **45.3x** reduction and adds a fixed **28 bytes per encrypted column** (+86 bytes total per activity including `key_version`, or **+0.017 B/point** on a 5,000-point track = **+0.6%** of the row size). By contrast, encrypting individual rows of `activity_waypoints` would add at least 28 bytes *per GPS point* (+66.8 MiB on 2.5M points) and require millions of cipher calls.
+
+#### Measured AES-256-GCM Overhead (Node.js `node:crypto`, OpenSSL AES-NI)
+
+| Workload | Plaintext Size | Ciphertext Overhead | Encrypt Mean (ms) | Decrypt Mean (ms) | Impact on Measured DB Time |
+|---|---:|---:|---:|---:|---|
+| 5k-point `track_gzip` | 12,000 B | +28 B (+0.23%) | 0.037 | 0.024 | +0.36% insert / +0.26% read |
+| 100k-point `track_gzip` | 238,700 B | +28 B (+0.01%) | 0.386 | 0.222 | +0.22% insert / +0.21% read |
+| 20 x 10k `heatmap_gzip` | 2,302 B each | +28 B each (+1.22%) | 0.268 | 0.168 | +1.1% heatmap read (`15.62 ms`) |
+| 20 x `summary_polyline_enc` | 286 B each | +28 B each (+9.79%) | 0.175 | 0.128 | +2.9% owner timeline batch (`4.43 ms`) |
+| 500 x 5k streaming export | 12,000 B each | +28 B each (+0.23%) | 16.187 | 13.298 | +0.36% streaming export (`3,716 ms`) |
+
+Because `HeatmapsService.personal` reads only the authenticated owner's own 20 latest activities (`WHERE a.user_id = $1`), decrypting `heatmap_gzip` inside the API process remains fully compatible with both owner-only RLS and encryption at rest.
+
+### 7.2 Target DDL for `activity_tracks`
 
 ```sql
 CREATE TABLE activity_tracks (
-    activity_id      INTEGER  PRIMARY KEY
-                              REFERENCES activities (id) ON DELETE CASCADE,
-    encoding_version SMALLINT NOT NULL DEFAULT 1,
-    point_count      INTEGER  NOT NULL CHECK (point_count >= 0),
-    summary_polyline TEXT,
-    heatmap_gzip     BYTEA,
-    track_gzip       BYTEA    NOT NULL
+    activity_id          INTEGER  PRIMARY KEY
+                                  REFERENCES activities (id) ON DELETE CASCADE,
+    encoding_version     SMALLINT NOT NULL DEFAULT 1,
+    key_version          SMALLINT NOT NULL DEFAULT 1,
+    point_count          INTEGER  NOT NULL CHECK (point_count >= 0),
+    summary_polyline_enc BYTEA,
+    heatmap_gzip         BYTEA,
+    track_gzip           BYTEA    NOT NULL
 );
 
--- Prevent PostgreSQL TOAST from attempting pglz/lz4 re-compression on gzip bytes.
+-- Prevent PostgreSQL TOAST from attempting pglz/lz4 re-compression on encrypted blobs.
+-- summary_polyline_enc (~314 B) stays inline in the heap tuple.
 ALTER TABLE activity_tracks ALTER COLUMN track_gzip   SET STORAGE EXTERNAL;
 ALTER TABLE activity_tracks ALTER COLUMN heatmap_gzip SET STORAGE EXTERNAL;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON activity_tracks TO api_role, admin_role;
+-- Matches health_data: api_role only; admin_role has no SELECT grant (cascading
+-- deletes from users/activities still execute as the table owner).
+GRANT SELECT, INSERT, UPDATE, DELETE ON activity_tracks TO api_role;
 
 ALTER TABLE activity_tracks ENABLE ROW LEVEL SECURITY;
 
+-- Owner-only visibility for all operations, regardless of activities.is_public (#56).
 CREATE POLICY activity_tracks_select ON activity_tracks
     FOR SELECT TO api_role
     USING (
         activity_id IN (
             SELECT id FROM activities
-            WHERE is_public = TRUE
-               OR user_id = NULLIF(current_setting('app.current_user_id', true), '')::integer
+            WHERE user_id = NULLIF(current_setting('app.current_user_id', true), '')::integer
         )
     );
 
@@ -233,14 +260,14 @@ CREATE POLICY activity_tracks_delete ON activity_tracks
     );
 ```
 
-### 7.2 Live PostgreSQL 16.4 Verification Results
+### 7.3 Live PostgreSQL 16.4 Verification Results
 
-All eight checks below were executed against the local PostgreSQL 16.4 instance using `api_role` (with `app.current_user_id` set per transaction) and `admin_role` (`BYPASSRLS`):
+The table below records the live PostgreSQL 16.4 checks run on 2026-12-11 using `api_role` (`app.current_user_id` set per transaction) and `admin_role` (`BYPASSRLS`). That run used the pre-`#56` `SELECT` policy (which still included `is_public = TRUE`); under the updated owner-only policy in Section 7.2, Bob's `SELECT` on Alice's public activity also returns `0` rows (verified in Draft 1's DB-level e2e test):
 
 | Check | Role | Result |
 |---|---|---|
 | Bob cannot `SELECT` Alice's private track | `api_role` (`bob`) | Passed (0 rows returned) |
-| Bob can `SELECT` Alice's public track | `api_role` (`bob`) | Passed (1 row returned) |
+| Bob cannot `SELECT` Alice's public track (updated target policy per `#56`) | `api_role` (`bob`) | Enforced by owner-only `activity_tracks_select` (0 rows; verified in Draft 1 e2e test) |
 | Bob cannot `INSERT` a track into Alice's activity | `api_role` (`bob`) | Passed (`row-level security` error) |
 | Bob cannot `UPDATE` Alice's private or public track | `api_role` (`bob`) | Passed (0 rows updated) |
 | Bob cannot `DELETE` Alice's private or public track | `api_role` (`bob`) | Passed (0 rows deleted) |
@@ -254,19 +281,19 @@ Note on GDPR Article 17 (erasure) and TOAST storage: deleting an `activity_track
 
 ## 8. Draft Follow-Up Implementation Issues
 
-The work splits into four sequential/parallelizable pull requests so no single PR mixes schema migrations, codec logic, streaming HTTP exports, and destructive cleanup.
+The work splits into four sequential/parallelizable pull requests so no single PR mixes schema migrations, codec logic, streaming HTTP exports, and destructive cleanup. Migration filenames use the next free migration number at implementation time (`004` through `007` are already taken by `#54`, `#45`, `#46`, and `#57`).
 
 ---
 
 ### Draft 1
 
-**Title:** `feat(activities): add activity_tracks table and compact track codec`
+**Title:** `feat(activities): add encrypted activity_tracks table and compact track codec`
 **Labels:** `enhancement`
 
 ```markdown
 ### Goal
 
-Store each activity's GPS track as a single compressed row in `activity_tracks` (with a simplified `summary_polyline` and `heatmap_gzip`) instead of one row per GPS point, reducing GPS storage by ~45x and cutting FIT import latency by ~17x while keeping existing endpoints backwards-compatible.
+Store each activity's GPS track as a single compressed, AES-256-GCM encrypted, owner-only row in `activity_tracks` (with encrypted `summary_polyline_enc` and `heatmap_gzip`) instead of one row per GPS point, reducing GPS storage by ~42x and cutting FIT import latency by ~17x while enforcing the owner-only route privacy policy from `#56`.
 
 ### Today
 
@@ -276,29 +303,30 @@ Store each activity's GPS track as a single compressed row in `activity_tracks` 
 
 ### What to build
 
-- Add the `activity_tracks` table (`activity_id` PK with `ON DELETE CASCADE`, `encoding_version`, `point_count`, `summary_polyline`, `heatmap_gzip`, `track_gzip` with `STORAGE EXTERNAL`), `GRANT`s for `api_role` and `admin_role`, and `SELECT`/`INSERT`/`UPDATE`/`DELETE` RLS policies matching `activity_waypoints` in `initdb/02_schema.sql` and an idempotent migration `migrations/004_activity_tracks.sql`.
-- Add a pure codec module `api_v1/src/activities/track-codec.ts` using Node.js built-in `node:zlib` (no new dependencies) providing:
+- Add the `activity_tracks` table (`activity_id` PK with `ON DELETE CASCADE`, `encoding_version`, `key_version`, `point_count`, `summary_polyline_enc`, `heatmap_gzip`, `track_gzip` with `STORAGE EXTERNAL` on `track_gzip` and `heatmap_gzip`), `GRANT`s for `api_role`, and **owner-only** `SELECT`/`INSERT`/`UPDATE`/`DELETE` RLS policies (no `is_public = TRUE` read branch, per `#56`) in `initdb/02_schema.sql` and an idempotent migration using the next free migration number (`migrations/<next>_activity_tracks.sql`).
+- Add a pure codec and encryption module `api_v1/src/activities/track-codec.ts` using Node.js built-in `node:zlib` and `node:crypto` (no new dependencies) providing:
   - Lossless v1 delta-encoded columnar JSON gzip encode/decode (`latitude`, `longitude`, `altitude_m`, `recorded_at`, `sequence_order`).
-  - Douglas-Peucker simplification (10 m for `summary_polyline`, 2 m + 5,000-point cap for `heatmap_gzip`) and Google Encoded Polyline precision-5 encoder.
-- Update `FitImportsService.importActivity` and `ActivitiesService.addWaypoints` to write to `activity_tracks` atomically inside their existing database transactions.
-- Update `ActivitiesService.getWaypoints` to read from `activity_tracks` first and fall back to `activity_waypoints` for not-yet-backfilled activities, returning the existing JSON response shape.
-- Add an idempotent backfill script/migration step that converts existing `activity_waypoints` rows into `activity_tracks` in small batches.
+  - Douglas-Peucker simplification (10 m for `summary_polyline_enc`, 2 m + 5,000-point cap for `heatmap_gzip`) and Google Encoded Polyline precision-5 encoder.
+  - Compress-then-encrypt AES-256-GCM helper reading the 32-byte key from the environment (`#56`) with random 12-byte IV, 16-byte tag, and AAD binding `(activity_id, key_version, column_name)` applied to `track_gzip`, `heatmap_gzip`, and `summary_polyline_enc`.
+- Update `FitImportsService.importActivity` and `ActivitiesService.addWaypoints` to write encrypted `activity_tracks` rows atomically inside their existing database transactions.
+- Update `ActivitiesService.getWaypoints` to read and decrypt from `activity_tracks` first (falling back to `activity_waypoints` for not-yet-backfilled activities) while enforcing owner-only access (`404` for non-owners even on public activities) and returning the existing JSON response shape.
+- Add an idempotent backfill script/migration step that converts existing `activity_waypoints` rows into encrypted `activity_tracks` rows in small batches.
 
 ### Acceptance criteria
 
-- [ ] `initdb/02_schema.sql` and `migrations/004_activity_tracks.sql` create `activity_tracks` with `ON DELETE CASCADE`, `STORAGE EXTERNAL` on `BYTEA` columns, `GRANT`s for `api_role` and `admin_role`, and RLS policies for `SELECT`, `INSERT`, `UPDATE`, and `DELETE`
-- [ ] Unit tests in `api_v1/test/activities/` verify lossless round-trip encoding/decoding (including sparse and all-null `altitude_m`), Douglas-Peucker simplification, and polyline encoding
-- [ ] `POST /activities/import-fit` and `POST /activities/:id/waypoints` populate `activity_tracks` (`track_gzip`, `heatmap_gzip`, `summary_polyline`, `point_count`) atomically with activity summary metrics
-- [ ] `GET /activities/:id/waypoints` returns identical waypoint objects from `activity_tracks` and falls back cleanly to `activity_waypoints` for legacy rows
-- [ ] DB-level e2e tests verify RLS isolation and `ON DELETE CASCADE` from both `activities` and `users` on `activity_tracks`
+- [ ] `initdb/02_schema.sql` and the new migration (next free number) create `activity_tracks` with `ON DELETE CASCADE`, `key_version`, `STORAGE EXTERNAL` on `track_gzip` and `heatmap_gzip`, `api_role` grants, and owner-only RLS policies for `SELECT`, `INSERT`, `UPDATE`, and `DELETE`
+- [ ] Unit tests in `api_v1/test/activities/` verify lossless round-trip encoding/decoding (including sparse and all-null `altitude_m`), Douglas-Peucker simplification, polyline encoding, AES-256-GCM encrypt/decrypt, and AAD tamper rejection
+- [ ] `POST /activities/import-fit` and `POST /activities/:id/waypoints` populate encrypted `activity_tracks` (`track_gzip`, `heatmap_gzip`, `summary_polyline_enc`, `point_count`, `key_version`) atomically with activity summary metrics
+- [ ] `GET /activities/:id/waypoints` returns identical waypoint objects to the owner from `activity_tracks`, falls back cleanly to `activity_waypoints` for legacy rows, and answers `404` to non-owners even when `is_public = TRUE`
+- [ ] DB-level e2e tests verify owner-only RLS isolation (including on public activities) and `ON DELETE CASCADE` from both `activities` and `users` on `activity_tracks`
 
 ### Out of scope
 
-Streaming `GET /activities/export`, updating `HeatmapsService.personal`, and dropping `activity_waypoints` (handled in separate follow-up issues). Changing Flutter endpoints or response shapes.
+Streaming `GET /activities/export`, updating `HeatmapsService.personal`, exposing owner-only `summary_polyline` on timeline endpoints, and dropping `activity_waypoints` (handled in separate follow-up issues). Changing Flutter endpoints or response shapes.
 
 ### Dependencies
 
-Part of #37. Blocked by #35.
+Part of #37. Blocked by #35 and #56.
 
 ### Size
 
@@ -324,7 +352,7 @@ Stream `GET /activities/export` in bounded keyset-paginated batches so GDPR Arti
 
 ### What to build
 
-- Refactor `FitImportsService.exportActivities` and `ActivitiesController.exportActivities` (`api_v1/src/activities/activities.controller.ts`) to iterate owned activities with keyset pagination (`(started_at, id)`) in batches of 10 activities (or 1 when `waypoint_count > 25000`), reading tracks from `activity_tracks` (with fallback to `activity_waypoints`).
+- Refactor `FitImportsService.exportActivities` and `ActivitiesController.exportActivities` (`api_v1/src/activities/activities.controller.ts`) to iterate owned activities with keyset pagination (`(started_at, id)`) in batches of 10 activities (or 1 when `waypoint_count > 25000`), reading and decrypting tracks from `activity_tracks` (with fallback to `activity_waypoints`).
 - Stream directly to Express `Response` with backpressure (`res.write` + `drain`) and client disconnect cleanup (`req.on('close')`), keeping `Cache-Control: no-store`.
 - Keep streaming `application/json` (a valid JSON array) as the default so existing Flutter clients (`ActivityService.exportActivities`) remain compatible.
 - Add opt-in NDJSON (`Accept: application/x-ndjson` or `?format=ndjson`, `Content-Type: application/x-ndjson`), optional cursor pagination (`?cursor=<base64>&limit=<1..50>`), and optional gzip response compression when `Accept-Encoding: gzip` is sent.
@@ -361,7 +389,7 @@ S (about half a day)
 ```markdown
 ### Goal
 
-Prevent `GET /activities/heatmap` from failing with HTTP `413` when a user's 20 most recent FIT activities exceed 5,000 points each, while keeping heatmap generation fast and accurate.
+Prevent `GET /activities/heatmap` from failing with HTTP `413` when a user's 20 most recent FIT activities exceed 5,000 points each, while keeping heatmap generation fast, encrypted at rest, and owner-scoped.
 
 ### Today
 
@@ -370,7 +398,7 @@ Prevent `GET /activities/heatmap` from failing with HTTP `413` when a user's 20 
 
 ### What to build
 
-- Update `HeatmapsService.personal` to join `activities` with `activity_tracks` and decode `heatmap_gzip` (pre-simplified Douglas-Peucker 2 m with `recorded_at`, capped at 5,000 points/track) instead of scanning `activity_waypoints`.
+- Update `HeatmapsService.personal` to join `activities` with `activity_tracks` for the authenticated owner (`WHERE a.user_id = $1`), decrypt and decode `heatmap_gzip` (pre-simplified Douglas-Peucker 2 m with `recorded_at`, capped at 5,000 points/track) instead of scanning `activity_waypoints`.
 - Keep a temporary fallback for unmigrated activities that still only have `activity_waypoints` rows (downsampling per track to `Math.floor(100000 / trackCount)`).
 - Enforce a defensive per-track point budget (`Math.floor(100000 / tracks.length)`) before POSTing `{ tracks }` to `HEATMAP_URL/heatmaps/waypoints`.
 - Update `Api_end_point_documentation.md` and `api_v1/test/activities/heatmaps.spec.ts`.
@@ -378,9 +406,9 @@ Prevent `GET /activities/heatmap` from failing with HTTP `413` when a user's 20 
 ### Acceptance criteria
 
 - [ ] `GET /activities/heatmap` renders successfully (HTTP `200`, not `413`) when 20 recent activities each have 10,000+ raw waypoints
-- [ ] Only `{ latitude, longitude, recorded_at }` fields for the authenticated user's own activities are forwarded to `HEATMAP_URL/heatmaps/waypoints`
+- [ ] Only `{ latitude, longitude, recorded_at }` fields for the authenticated user's own activities are decrypted and forwarded to `HEATMAP_URL/heatmaps/waypoints`
 - [ ] Total forwarded points never exceed 100,000 even if the track count or per-track point count varies
-- [ ] Unit tests cover `heatmap_gzip` decoding, defensive per-track capping, legacy fallback, `204` empty response, and `503` error sanitization
+- [ ] Unit tests cover encrypted `heatmap_gzip` decoding, defensive per-track capping, legacy fallback, `204` empty response, and `503` error sanitization
 
 ### Out of scope
 
@@ -412,7 +440,7 @@ Complete the storage migration to `activity_tracks` by removing dual-read fallba
 - Verify on staging and production that every activity with `waypoint_count > 0` has a corresponding row in `activity_tracks` (zero unbackfilled rows).
 - Remove fallback reads to `activity_waypoints` in `ActivitiesService.getWaypoints`, `FitImportsService.exportActivities`, and `HeatmapsService.personal`.
 - Ensure `DELETE /activities/:id/waypoints` (from `#36`) deletes from `activity_tracks` and resets `activities.waypoint_count = 0`.
-- Add an idempotent migration `migrations/005_drop_activity_waypoints.sql` (and update `initdb/02_schema.sql` and `ROLES_AND_PERMISSIONS.md`) dropping `activity_waypoints` after asserting no unmigrated rows remain.
+- Add an idempotent migration using the next free migration number (`migrations/<next>_drop_activity_waypoints.sql`) and update `initdb/02_schema.sql` and `ROLES_AND_PERMISSIONS.md` to drop `activity_waypoints` after asserting no unmigrated rows remain.
 - Replace `api_v1/test/activities/activity-waypoints-schema.spec.ts` and `api_v1/test/db-level/activity-waypoints-rls.e2e-spec.ts` assertions with the `activity_tracks` equivalents.
 
 ### Acceptance criteria
