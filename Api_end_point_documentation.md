@@ -1331,6 +1331,7 @@ Delete a location. Will fail if the location is currently referenced by an event
 - JWT expiry: `7d` (configurable via `JWT_SECRET` env variable)
 - Role changes are logged to `audit_log` automatically
 - The `audit_log` table is inaccessible to the `api_role` — only admins can read it via `/admin/audit`
+- Audit log entries are kept 12 months, also after the account is deleted: once at startup and then every 24 hours the API runs `purge_expired_audit_log()` (`migrations/007_purge_expired_audit_log.sql`), which deletes older entries. Only `audit_writer` may run it, and no role may `DELETE` from `audit_log` directly
 
 ---
 
