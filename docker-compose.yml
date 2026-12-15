@@ -37,6 +37,7 @@ services:
       ADMIN_DB_URL: ${ADMIN_DB_URL}
       AUDIT_DB_URL: ${AUDIT_DB_URL}
       JWT_SECRET: ${JWT_SECRET}
+      ROUTE_PLANNER_URL: http://route-planner:8000
       NODE_ENV: production
       HEATMAP_URL: http://heatmap:3041
     networks:
@@ -52,6 +53,31 @@ services:
       - uploads_data:/app/uploads/events
       - uploads_data:/app/uploads/profiles
 
+  # Internal only: no published port, reached by api-server over the private network.
+  # Needs route_planner/data/graph.json (not committed): see route_planner/README.md.
+  # Opt-in: docker compose --profile routes up, or name route-planner explicitly.
+  route-planner:
+    build:
+      context: ./route_planner
+    profiles: ["routes"]
+    container_name: campus_motion_route_planner
+    restart: unless-stopped
+    environment:
+      GRAPH_PATH: /data/graph.json
+      MAX_DISTANCE_KM: "12"
+      MAX_CONCURRENT: "2"
+    volumes:
+      - ./route_planner/data:/data:ro
+    networks:
+      - epfl_private_network
+    cpus: 1.0
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
   # Keep the renderer internal: only the authenticated API exposes user heatmaps.
   heatmap:
     image: ghcr.io/campus-motion/trail-parcours:latest

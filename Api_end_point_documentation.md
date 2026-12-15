@@ -340,7 +340,11 @@ Create or update the current user's activity preferences. All fields are optiona
 
 #### `DELETE /users/me`
 
-Request account deletion (RGPD right to erasure). Sets `deletion_requested_at` — does not hard-delete immediately.
+Request account deletion (RGPD right to erasure). Sets `deletion_requested_at`. From that moment:
+
+- the account can no longer sign in (`401 This account is scheduled for deletion`, only after a correct password) and its existing tokens stop working;
+- other members no longer see it in `GET /users/{id}` (`404`), followers, following, search, or as a follow target;
+- after a grace period of 30 days (`ACCOUNT_DELETION_GRACE_DAYS`, default 30) a job erases the account for good. It runs at API start and every 24 hours. Credentials, health data, activities, routes, follows, preferences, comments, likes, notifications and uploaded photos are removed. Events and news the member wrote stay with no author. The audit log keeps one `user.delete` entry with the user id and no name or email.
 
 - **Access:** Authenticated (own account only)
 - **Returns:** `200`
@@ -646,6 +650,30 @@ Erase all GPS waypoints for an owned activity while preserving the activity summ
 
 - **Errors:** `401` without a valid token, `403` if not owner, `404` if activity not found or not accessible
 - **Notes:** Idempotent when the activity already has `0` waypoints (`deleted: 0`). Once erased, the activity no longer appears in `GET /activities/heatmap` and exports with `waypoints: []` in `GET /activities/export`. Any `fit_fingerprint` on the activity summary is kept so re-importing the same folder does not recreate the activity unless the activity itself is deleted (`DELETE /activities/:id`).
+
+---
+
+### Routes
+
+#### `POST /routes/generate`
+
+Generate up to three running loops around Lausanne for a distance and a difficulty.
+
+- **Access:** Authenticated
+- **Body:** _`start` is optional; without it the loops start inside EPFL_
+
+```json
+{
+  "distance_km": 5,
+  "difficulty": "moderate",
+  "start": { "latitude": 46.5191, "longitude": 6.5668 }
+}
+```
+
+- **Validation:** `distance_km` 1 to 12; `difficulty` is `easy`, `moderate` or `hard`
+- **Returns:** `200` — `{ "data": [ ...routes ] }`. Each route has `id`, `length_km`, `gain_m`, `loss_m`, `mean_difficulty`, `max_grade_pct`, `overlap_pct`, `busy_road_pct`, `path` (list of `[latitude, longitude]`) and `difficulty` (one value per step of `path`, from 0 to 1). The list is empty when the start is outside the covered area.
+- **Errors:** `400` invalid body, `503` planner busy or unavailable (retry shortly)
+- **Privacy:** the start location is used for this request only and is not stored or logged
 
 ---
 
@@ -1362,6 +1390,7 @@ Delete a location. Will fail if the location is currently referenced by an event
 | `v1.0`  | 2026-03-26 | Initial release — auth, activities, events, news                            |
 | `v1.1`  | 2026-03-31 | Added social features: likes, comments, follows, notifications              |
 | `v1.2`  | 2026-04-01 | Added admin endpoints, photo uploads, query parameters, pagination envelope |
+| `v1.3`  | 2026-12-10 | Added `POST /routes/generate` (route planner service)                       |
 
 ## Personal heatmap
 

@@ -137,7 +137,7 @@ export class AuthService {
   async login(email: string, password: string, ctx?: AuditContext) {
     // 1. Find user
     const [user] = await this.sql`
-      SELECT id, username, role FROM users WHERE email = ${email}
+      SELECT id, username, role, deletion_requested_at FROM users WHERE email = ${email}
     `;
 
     if (!user) {
@@ -175,6 +175,21 @@ export class AuthService {
         ctx,
       });
       throw new UnauthorizedException('Invalid credentials');
+    }
+
+    // 3b. A member who asked for deletion cannot sign in again. Checked after
+    // the password so the answer does not reveal anything to someone without it.
+    if (user.deletion_requested_at) {
+      await this.log({
+        userId: user.id,
+        username: user.username,
+        action: 'auth.login_failure',
+        targetTable: 'users',
+        targetId: user.id,
+        outcome: 'failure',
+        ctx,
+      });
+      throw new UnauthorizedException('This account is scheduled for deletion');
     }
 
     // 4. Log success
