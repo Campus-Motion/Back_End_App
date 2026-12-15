@@ -717,7 +717,7 @@ SELECT setval('news_id_seq', (SELECT MAX(id) FROM news));
 SELECT setval('locations_id_seq', (SELECT MAX(id) FROM locations));
 
 -- ─────────────────────────────────────────
--- Retention purge (also in migrations/004_purge_expired_health_data.sql)
+-- Retention purge (also in migrations/006_purge_expired_health_data.sql)
 -- ─────────────────────────────────────────
 
 CREATE OR REPLACE FUNCTION purge_expired_health_data()
