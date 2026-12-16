@@ -110,7 +110,7 @@ CREATE TABLE user_secret (
 CREATE TABLE health_data (
     id                    SERIAL        PRIMARY KEY,
     user_id               INTEGER       NOT NULL UNIQUE,
-    born                  DATE          NOT NULL,
+    born                  DATE,          -- plaintext only for client_key_version 1
     weight_kg             NUMERIC(5,2),
     height_cm             NUMERIC(5,2),
     heart_rate_bpm        INTEGER,
@@ -469,6 +469,29 @@ CREATE POLICY health_data_isolation ON health_data
 
 
 
+-- user_key_envelopes (also in migrations/008_user_key_envelopes.sql) --------
+-- The password-wrapped health data key: owner only, no admin_role grant.
+CREATE TABLE user_key_envelopes (
+    user_id      INTEGER   PRIMARY KEY,
+    key_envelope TEXT      NOT NULL,
+    updated_at   TIMESTAMP NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_user_key_envelopes_length
+        CHECK (char_length(key_envelope) BETWEEN 1 AND 2048),
+    CONSTRAINT fk_user_key_envelopes_user
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+
+GRANT SELECT, INSERT, UPDATE ON user_key_envelopes TO api_role;
+GRANT SELECT, INSERT, UPDATE ON user_key_envelopes TO auth_role;
+
+ALTER TABLE user_key_envelopes ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY user_key_envelopes_isolation ON user_key_envelopes
+    FOR ALL TO api_role, auth_role
+    USING (user_id = NULLIF(current_setting('app.current_user_id', true), '')::integer)
+    WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::integer);
+
 -- user_preferences: strictly private (own row only) --------------------------------
 ALTER TABLE user_preferences ENABLE ROW LEVEL SECURITY;
 
@@ -715,3 +738,21 @@ SELECT setval('events_id_seq', (SELECT MAX(id) FROM events));
 SELECT setval('health_data_id_seq', (SELECT MAX(id) FROM health_data));
 SELECT setval('news_id_seq', (SELECT MAX(id) FROM news));
 SELECT setval('locations_id_seq', (SELECT MAX(id) FROM locations));
+
+-- ─────────────────────────────────────────
+-- Retention purge (also in migrations/006_purge_expired_health_data.sql)
+-- ─────────────────────────────────────────
+
+CREATE OR REPLACE FUNCTION purge_expired_health_data()
+RETURNS TABLE (id INTEGER, user_id INTEGER)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  DELETE FROM health_data
+  WHERE retain_until < CURRENT_DATE
+  RETURNING health_data.id, health_data.user_id;
+$$;
+
+REVOKE ALL ON FUNCTION purge_expired_health_data() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION purge_expired_health_data() TO api_role;

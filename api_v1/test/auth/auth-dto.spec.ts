@@ -98,4 +98,22 @@ describe('ChangePasswordDto', () => {
     const messages = await rejectionMessages(ChangePasswordDto, body);
     expect(messages.some((m) => m.startsWith(field))).toBe(true);
   });
+
+  it('accepts a key_envelope of up to 2048 characters', async () => {
+    const body = { ...valid, key_envelope: 'e'.repeat(2048) };
+    await expect(validate(ChangePasswordDto, body)).resolves.toEqual(body);
+  });
+
+  it.each([
+    ['null', null],
+    ['empty', ''],
+    ['2049-character', 'e'.repeat(2049)],
+    ['non-string', 42],
+  ])('rejects a %s key_envelope', async (_case, keyEnvelope) => {
+    const messages = await rejectionMessages(ChangePasswordDto, {
+      ...valid,
+      key_envelope: keyEnvelope,
+    });
+    expect(messages.some((m) => m.startsWith('key_envelope'))).toBe(true);
+  });
 });

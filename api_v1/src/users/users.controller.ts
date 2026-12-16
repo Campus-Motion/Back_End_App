@@ -27,6 +27,7 @@ import { photoUploadConfig } from '../common/multer/multer.config';
 import { UpdatePreferencesDto } from './dto/update-preference.dto';
 import { QueryEventDto } from '../events/dto/query-event.dto';
 import { SearchUsersDto } from './dto/search-users.dto';
+import { KeyEnvelopeDto } from './dto/key-envelope.dto';
 
 const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const uploadsRoot = join(__dirname, '..', '..', 'uploads');
@@ -107,6 +108,32 @@ export class UsersController {
   @UseGuards(JwtGuard)
   upsertPreferences(@Body() dto: UpdatePreferencesDto, @Req() req: any) {
     return this.usersService.upsertPreferences(req.user.id, dto);
+  }
+
+  // ─── Health data key envelope ───────────────────────────────────────────
+
+  // The app's password-wrapped health data key; 404 until the first sign-in
+  // that creates one.
+  @Get('me/key-envelope')
+  @UseGuards(JwtGuard)
+  getKeyEnvelope(@Req() req: any) {
+    return this.usersService.getKeyEnvelope(req.user.id);
+  }
+
+  // First envelope only: 409 if one exists, so two devices signing in for the
+  // first time cannot each store their own key.
+  @Post('me/key-envelope')
+  @UseGuards(JwtGuard)
+  @HttpCode(HttpStatus.CREATED)
+  createKeyEnvelope(@Body() dto: KeyEnvelopeDto, @Req() req: any) {
+    return this.usersService.createKeyEnvelope(req.user.id, dto.key_envelope);
+  }
+
+  // Replaces the envelope, after a password reset made the old one unusable.
+  @Put('me/key-envelope')
+  @UseGuards(JwtGuard)
+  putKeyEnvelope(@Body() dto: KeyEnvelopeDto, @Req() req: any) {
+    return this.usersService.putKeyEnvelope(req.user.id, dto.key_envelope);
   }
 
   // ─── Public profiles ──────────────────────────────────────────────────────

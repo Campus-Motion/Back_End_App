@@ -121,7 +121,8 @@ Change the password of the current user.
 ```json
 {
   "current_password": "oldPassword1",
-  "new_password": "newPassword2"
+  "new_password": "newPassword2",
+  "key_envelope": "{...}"
 }
 ```
 
@@ -131,7 +132,7 @@ Change the password of the current user.
 { "message": "Password updated successfully" }
 ```
 
-- **Rules:** `current_password` non-empty, `new_password` at least 8 characters (same rule as register). No other fields are allowed.
+- **Rules:** `current_password` non-empty, `new_password` at least 8 characters (same rule as register). `key_envelope` is optional: the health data key re-wrapped with the new password (see `PUT /users/me/key-envelope`), a non-empty string of at most 2048 characters; `null` is rejected. When sent, it is saved in the same transaction as the new password: both are saved or neither. No other fields are allowed.
 - **Errors:** `400` if a field is missing or invalid (`message` is one string), `401` if the token or the current password is invalid
 
 ---
@@ -335,6 +336,43 @@ Create or update the current user's activity preferences. All fields are optiona
 
 - **Returns:** `200` — full updated preferences object
 - **Errors:** `400` if any field value is not in the accepted list
+
+---
+
+#### `GET /users/me/key-envelope`
+
+Get the caller's health data key envelope: the key that encrypts health data on the device, wrapped with a key derived from the member's password. The server stores it as an opaque string and cannot open it.
+
+- **Access:** Authenticated (strictly own envelope, enforced by RLS; `admin_role` has no access)
+- **Returns:** `200`, or `404` when none is stored yet
+
+```json
+{ "key_envelope": "{...}", "updated_at": "2026-12-15T14:32:45.211Z" }
+```
+
+---
+
+#### `POST /users/me/key-envelope`
+
+Store the caller's first key envelope. The app does this at the first sign-in. It never replaces an envelope: if two devices sign in for the first time together, the second gets `409` and must open the stored envelope with `GET` instead of creating its own key, so the health record stays readable.
+
+- **Access:** Authenticated (own only)
+- **Body:** `{ "key_envelope": "{...}" }`, a non-empty string of at most 2048 characters
+- **Returns:** `201` with the stored envelope, as for `GET`
+- **Errors:** `400` if `key_envelope` is missing, empty or too long, `409` if an envelope is already stored
+
+---
+
+#### `PUT /users/me/key-envelope`
+
+Replace the caller's key envelope. The app does this only after a password the stored envelope cannot open (a reset); the health record that envelope protected is unreadable and is deleted with `DELETE /health`. A password change goes through `PUT /auth/password` instead.
+
+- **Access:** Authenticated (own only)
+- **Body:** `{ "key_envelope": "{...}" }`, a non-empty string of at most 2048 characters
+- **Returns:** `200` with the stored envelope, as for `GET`
+- **Errors:** `400` if `key_envelope` is missing, empty or too long
+
+The envelope is deleted with the account.
 
 ---
 
@@ -1018,18 +1056,18 @@ Mark all notifications as read at once.
 
 #### `GET /health`
 
-Get the current user's health data. Sensitive fields are returned as E2EE ciphertext — decryption happens client-side only. The server never sees plaintext health values.
+Get the current user's health data. With `client_key_version` 2, weight, height and birth date exist only inside `sensitive_data`, encrypted on the device (AES-256-GCM, key from `GET /users/me/key-envelope`); the plaintext columns are `null`. Version 1 records, written before device encryption, hold plain JSON in `sensitive_data` and a plaintext `born`; the app re-saves them as version 2.
 
 - **Access:** Authenticated (strictly own data, enforced by RLS)
 - **Returns:** `200`
 
 ```json
 {
-  "born": "1998-11-05",
+  "born": null,
   "weight_kg": null,
   "height_cm": null,
   "sensitive_data": "U2FsdGVkX1+Base64CipherText==",
-  "client_key_version": 1,
+  "client_key_version": 2,
   "consent_given_at": "2026-03-26T10:00:00Z",
   "retain_until": "2028-03-26",
   "deletion_requested_at": null
@@ -1047,22 +1085,22 @@ Create the health data record for the current user (one record per user — enfo
 
 ```json
 {
-  "born": "1998-11-05",
   "sensitive_data": "U2FsdGVkX1+Base64CipherText==",
-  "client_key_version": 1,
-  "consent_given_at": "2026-03-31T15:00:00Z",
-  "retain_until": "2028-03-31"
+  "client_key_version": 2,
+  "consent_given_at": "2026-03-31T15:00:00Z"
 }
 ```
 
-- **Returns:** `201`
-- **Errors:** `409` if record already exists
+`born` is optional and only stored for `client_key_version` 1; with version 2 or more it is ignored and stays `null`.
+
+- **Returns:** `201`. `retain_until` is set by the server to two years after `consent_given_at`; a `retain_until` sent by the client is ignored. Records past that date are deleted automatically (checked at startup and every 24 hours), and each deletion is written to the audit log.
+- **Errors:** `400` if `consent_given_at` is more than a day in the future, `409` if record already exists
 
 ---
 
 #### `PUT /health`
 
-Update health data (e.g. after re-encryption with a new key version).
+Update health data, or re-save a version 1 record encrypted.
 
 - **Access:** Authenticated (own only)
 - **Body (all fields optional):**
@@ -1074,7 +1112,14 @@ Update health data (e.g. after re-encryption with a new key version).
 }
 ```
 
+- **Rules:**
+  - `weight_kg`, `height_cm` and `heart_rate_bpm` are not accepted: they travel only inside `sensitive_data`.
+  - `sensitive_data` must not be empty, and `client_key_version` is required whenever `sensitive_data` is sent, so the server always knows whether it holds ciphertext.
+  - `client_key_version` can stay the same or go up, never down. An older app that sends version 1 for a version 2 record gets `409` and the record is unchanged, so it cannot write plaintext over encrypted data. Raising the version requires `sensitive_data` encrypted at that version (`400` otherwise), so plain JSON is never labelled as encrypted.
+  - Once the record is version 2 or more, the plaintext `born`, `weight_kg`, `height_cm` and `heart_rate_bpm` columns are cleared and stay empty. A `born` sent with other fields is ignored; a `born` sent alone gets `422`, since there is nothing it could change.
+  - `consent_given_at` and `retain_until` are accepted so a client can send its whole record, but ignored: both are fixed when the record is created.
 - **Returns:** `200`
+- **Errors:** `400` for a field that is not allowed, an empty `sensitive_data`, `sensitive_data` without `client_key_version`, or a raised `client_key_version` without `sensitive_data`; `404` if no record exists; `409` if `client_key_version` is lower than the stored one; `422` if the body holds no field to update (only ignored fields counts as none, and so does `born` alone on an encrypted record)
 
 ---
 

@@ -44,6 +44,7 @@ describe('DELETE /health', () => {
   let alice: string;
   let bob: string;
   let aliceId: number;
+  let aliceHealthId: number;
   let admin: Client;
 
   beforeAll(async () => {
@@ -53,12 +54,16 @@ describe('DELETE /health', () => {
     await admin.connect();
 
     const created = await createHealth(alice).expect(201);
-    aliceId = (created.body as { user_id: number }).user_id;
+    ({ user_id: aliceId, id: aliceHealthId } = created.body as {
+      id: number;
+      user_id: number;
+    });
     await createHealth(bob).expect(201);
   });
 
   afterAll(async () => {
-    await admin.end();
+    // admin is unset when beforeAll failed early, e.g. with no API running.
+    await admin?.end();
   });
 
   it('returns 401 without a token', async () => {
@@ -69,7 +74,7 @@ describe('DELETE /health', () => {
     await request(BASE_URL)
       .delete('/health')
       .set('Authorization', `Bearer ${alice}`)
-      .expect(200);
+      .expect(200, { message: 'Health data permanently deleted' });
 
     await request(BASE_URL)
       .get('/health')
@@ -83,12 +88,18 @@ describe('DELETE /health', () => {
 
   it('writes a health.deleted audit entry without health values', async () => {
     const { rows } = await admin.query(
-      `SELECT new_value FROM audit_log
+      `SELECT target_table, target_id, new_value FROM audit_log
        WHERE user_id = $1 AND action = 'health.deleted'`,
       [aliceId],
     );
     expect(rows).toHaveLength(1);
-    expect(JSON.stringify(rows[0].new_value)).not.toContain('Y2lwaGVydGV4dA');
+    expect(rows[0]).toMatchObject({
+      target_table: 'health_data',
+      target_id: aliceHealthId,
+    });
+    const logged = JSON.stringify(rows[0].new_value);
+    expect(logged).not.toContain('Y2lwaGVydGV4dA');
+    expect(logged).not.toContain('2000-01-01');
   });
 
   it('returns 404 when there is nothing left to delete', async () => {
