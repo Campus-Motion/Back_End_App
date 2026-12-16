@@ -5,8 +5,10 @@ describe('AuditRetentionService.runOnce', () => {
     const auditDb = jest.fn(result);
     const service = new AuditRetentionService(auditDb as never);
     jest.spyOn(service['logger'], 'log').mockImplementation(() => undefined);
-    jest.spyOn(service['logger'], 'error').mockImplementation(() => undefined);
-    return { service, auditDb };
+    const errorSpy = jest
+      .spyOn(service['logger'], 'error')
+      .mockImplementation(() => undefined);
+    return { service, auditDb, errorSpy };
   }
 
   it('calls the database purge and returns the count', async () => {
@@ -17,7 +19,10 @@ describe('AuditRetentionService.runOnce', () => {
   });
 
   it('survives a database error and reports zero', async () => {
-    const { service } = build(() => Promise.reject(new Error('db down')));
+    const { service, errorSpy } = build(() =>
+      Promise.reject(new Error('db down')),
+    );
     await expect(service.runOnce()).resolves.toBe(0);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
   });
 });

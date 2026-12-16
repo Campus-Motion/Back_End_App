@@ -1,6 +1,6 @@
 /**
  * Audit log retention: purge_expired_audit_log() deletes only entries older
- * than 12 months, only audit_writer may run it, and audit_writer still cannot
+ * than 12 months, only audit_writer may run it, and no application role can
  * DELETE from audit_log directly.
  * Type: Direct DB test.
  */
@@ -22,10 +22,17 @@ describe('audit log retention', () => {
   const api = postgres(API_ROLE_URL);
   const marker = `retention-test-${Date.now()}`;
 
-  async function insertEntry(age: string): Promise<number> {
+  // Offsets are taken from the 12-month cutoff itself, so the test does not
+  // depend on month lengths (for example in February).
+  async function insertEntry(offsetFromCutoff: string): Promise<number> {
     const [row] = await admin<{ id: number }[]>`
       INSERT INTO audit_log (action, outcome, endpoint, performed_at)
-      VALUES ('auth.login_success', 'success', ${marker}, NOW() - ${age}::interval)
+      VALUES (
+        'auth.login_success',
+        'success',
+        ${marker},
+        NOW() - INTERVAL '12 months' + ${offsetFromCutoff}::interval
+      )
       RETURNING id
     `;
     return row.id;
@@ -43,8 +50,8 @@ describe('audit log retention', () => {
   });
 
   it('deletes entries older than 12 months and keeps newer ones', async () => {
-    const old = await insertEntry('12 months 1 day');
-    const recent = await insertEntry('11 months 29 days');
+    const old = await insertEntry('-1 day');
+    const recent = await insertEntry('1 day');
 
     const [row] = await writer<{ purged: number }[]>`
       SELECT purge_expired_audit_log() AS purged
@@ -56,15 +63,21 @@ describe('audit log retention', () => {
     expect(ids).toContain(recent);
   });
 
-  it('cannot be run by api_role', async () => {
-    await expect(api`SELECT purge_expired_audit_log()`).rejects.toThrow(
+  it.each([
+    ['api_role', api],
+    ['admin_role', admin],
+  ])('cannot be run by %s', async (_role, sql) => {
+    await expect(sql`SELECT purge_expired_audit_log()`).rejects.toThrow(
       /permission denied/,
     );
   });
 
-  it('does not let audit_writer delete entries directly', async () => {
+  it.each([
+    ['audit_writer', writer],
+    ['admin_role', admin],
+  ])('does not let %s delete entries directly', async (_role, sql) => {
     await expect(
-      writer`DELETE FROM audit_log WHERE endpoint = ${marker}`,
+      sql`DELETE FROM audit_log WHERE endpoint = ${marker}`,
     ).rejects.toThrow(/permission denied/);
   });
 });

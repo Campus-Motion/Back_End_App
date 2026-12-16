@@ -7,18 +7,13 @@ import {
 } from '@nestjs/common';
 import type { Sql } from 'postgres';
 
-/**
- * How long audit log entries are kept, as stated in the privacy policy. The
- * period itself is fixed in the database function purge_expired_audit_log()
- * (migrations/007), so that the role running it cannot erase newer entries.
- */
-export const AUDIT_LOG_RETENTION_MONTHS = 12;
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Deletes audit log entries older than the retention period. Runs once when the
- * API starts and then every 24 hours.
+ * Deletes audit log entries older than 12 months, as stated in the privacy
+ * policy. Runs once when the API starts and then every 24 hours. The period is
+ * fixed only in the database function purge_expired_audit_log()
+ * (migrations/007), so that the role running it cannot erase newer entries.
  */
 @Injectable()
 export class AuditRetentionService implements OnModuleInit, OnModuleDestroy {
