@@ -229,9 +229,25 @@ export class HealthService {
         );
       }
 
+      // A new version means new ciphertext: without it, the old plain JSON
+      // would be labelled as encrypted.
+      if (version > storedVersion && dto.sensitive_data === undefined) {
+        throw new BadRequestException(
+          'sensitive_data is required to raise client_key_version',
+        );
+      }
+
       // An encrypted record keeps no plaintext health value.
       const encrypted = version >= ENCRYPTED_KEY_VERSION;
       const born = encrypted ? null : (dto.born ?? null);
+
+      // An encrypted record holds born inside sensitive_data, so a born sent
+      // on its own would change nothing.
+      if (encrypted && fieldsUpdated.every((f) => f === 'born')) {
+        throw new UnprocessableEntityException(
+          'born is stored inside sensitive_data for an encrypted record',
+        );
+      }
 
       const rows = await tx`
       UPDATE health_data SET

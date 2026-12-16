@@ -163,8 +163,8 @@ describe('encrypted health records', () => {
       await put(token, { sensitive_data: '{"weight_kg":70}' }).expect(400);
     });
 
-    it('ignores a plaintext born sent alone', async () => {
-      await put(token, { born: '1998-11-05' }).expect(200);
+    it('answers 422 to a plaintext born sent alone, which it cannot store', async () => {
+      await put(token, { born: '1998-11-05' }).expect(422);
     });
 
     it('ignores a born sent with a version 2 save', async () => {
@@ -187,6 +187,25 @@ describe('encrypted health records', () => {
         consent_given_at: new Date().toISOString(),
         retain_until: '2099-01-01',
       }).expect(422);
+    });
+  });
+
+  it('refuses to raise the version without new sensitive_data', async () => {
+    const token = await signUpAndIn('health_v1_bare_upgrade');
+    await post(token, {
+      sensitive_data: '{"weight_kg":70}',
+      client_key_version: 1,
+      born: '2000-01-01',
+    }).expect(201);
+
+    await put(token, { client_key_version: 2 }).expect(400);
+
+    // The plain JSON is not relabelled as encrypted.
+    const row = await read(token);
+    expect(row.born).not.toBeNull();
+    expect(row).toMatchObject({
+      sensitive_data: '{"weight_kg":70}',
+      client_key_version: 1,
     });
   });
 

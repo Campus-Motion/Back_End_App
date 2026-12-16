@@ -1115,11 +1115,11 @@ Update health data, or re-save a version 1 record encrypted.
 - **Rules:**
   - `weight_kg`, `height_cm` and `heart_rate_bpm` are not accepted: they travel only inside `sensitive_data`.
   - `sensitive_data` must not be empty, and `client_key_version` is required whenever `sensitive_data` is sent, so the server always knows whether it holds ciphertext.
-  - `client_key_version` can stay the same or go up, never down. An older app that sends version 1 for a version 2 record gets `409` and the record is unchanged, so it cannot write plaintext over encrypted data.
-  - Once the record is version 2 or more, the plaintext `born`, `weight_kg`, `height_cm` and `heart_rate_bpm` columns are cleared and stay empty; a `born` sent with it is ignored.
+  - `client_key_version` can stay the same or go up, never down. An older app that sends version 1 for a version 2 record gets `409` and the record is unchanged, so it cannot write plaintext over encrypted data. Raising the version requires `sensitive_data` encrypted at that version (`400` otherwise), so plain JSON is never labelled as encrypted.
+  - Once the record is version 2 or more, the plaintext `born`, `weight_kg`, `height_cm` and `heart_rate_bpm` columns are cleared and stay empty. A `born` sent with other fields is ignored; a `born` sent alone gets `422`, since there is nothing it could change.
   - `consent_given_at` and `retain_until` are accepted so a client can send its whole record, but ignored: both are fixed when the record is created.
 - **Returns:** `200`
-- **Errors:** `400` for a field that is not allowed, an empty `sensitive_data`, or `sensitive_data` without `client_key_version`; `404` if no record exists; `409` if `client_key_version` is lower than the stored one; `422` if the body holds no field to update (only ignored fields counts as none)
+- **Errors:** `400` for a field that is not allowed, an empty `sensitive_data`, `sensitive_data` without `client_key_version`, or a raised `client_key_version` without `sensitive_data`; `404` if no record exists; `409` if `client_key_version` is lower than the stored one; `422` if the body holds no field to update (only ignored fields counts as none, and so does `born` alone on an encrypted record)
 
 ---
 
