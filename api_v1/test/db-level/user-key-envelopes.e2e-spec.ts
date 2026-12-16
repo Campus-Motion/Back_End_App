@@ -25,7 +25,7 @@ describe('user_key_envelopes', () => {
   const auth = postgres(AUTH_ROLE_URL);
   const admin = postgres(ADMIN_ROLE_URL);
 
-  /** Runs [query] as api_role on behalf of [userId], like the API does. */
+  /** Runs [query] on [sql]'s role on behalf of [userId], like the API does. */
   function asMember<T>(
     sql: postgres.Sql,
     userId: number,
@@ -98,9 +98,12 @@ describe('user_key_envelopes', () => {
     ).rejects.toThrow(/permission denied/);
   });
 
-  it('rejects an envelope longer than 2048 characters', async () => {
-    await expect(store(OWNER, 'x'.repeat(2049))).rejects.toThrow(
-      /user_key_envelopes_key_envelope_check/,
+  it.each([
+    ['longer than 2048 characters', 'x'.repeat(2049)],
+    ['empty', ''],
+  ])('rejects an envelope %s', async (_case, envelope) => {
+    await expect(store(OWNER, envelope)).rejects.toThrow(
+      /chk_user_key_envelopes_length/,
     );
   });
 

@@ -132,7 +132,7 @@ Change the password of the current user.
 { "message": "Password updated successfully" }
 ```
 
-- **Rules:** `current_password` non-empty, `new_password` at least 8 characters (same rule as register). `key_envelope` is optional: the health data key re-wrapped with the new password (see `PUT /users/me/key-envelope`), at most 2048 characters. When sent, it is saved in the same transaction as the new password: both are saved or neither. No other fields are allowed.
+- **Rules:** `current_password` non-empty, `new_password` at least 8 characters (same rule as register). `key_envelope` is optional: the health data key re-wrapped with the new password (see `PUT /users/me/key-envelope`), a non-empty string of at most 2048 characters; `null` is rejected. When sent, it is saved in the same transaction as the new password: both are saved or neither. No other fields are allowed.
 - **Errors:** `400` if a field is missing or invalid (`message` is one string), `401` if the token or the current password is invalid
 
 ---
@@ -1101,9 +1101,14 @@ Update health data, or re-save a version 1 record encrypted.
 }
 ```
 
-- **Rules:** `weight_kg`, `height_cm` and `heart_rate_bpm` are not accepted: they travel only inside `sensitive_data`. Once the record (the version sent now or the one stored) is version 2 or more, the plaintext `born`, `weight_kg`, `height_cm` and `heart_rate_bpm` columns are cleared and stay empty. `consent_given_at` and `retain_until` are accepted so a client can send its whole record, but ignored: both are fixed when the record is created.
+- **Rules:**
+  - `weight_kg`, `height_cm` and `heart_rate_bpm` are not accepted: they travel only inside `sensitive_data`.
+  - `sensitive_data` must not be empty, and `client_key_version` is required whenever `sensitive_data` is sent, so the server always knows whether it holds ciphertext.
+  - `client_key_version` can stay the same or go up, never down. An older app that sends version 1 for a version 2 record gets `409` and the record is unchanged, so it cannot write plaintext over encrypted data.
+  - Once the record is version 2 or more, the plaintext `born`, `weight_kg`, `height_cm` and `heart_rate_bpm` columns are cleared and stay empty; a `born` sent with it is ignored.
+  - `consent_given_at` and `retain_until` are accepted so a client can send its whole record, but ignored: both are fixed when the record is created.
 - **Returns:** `200`
-- **Errors:** `400` for a field that is not allowed
+- **Errors:** `400` for a field that is not allowed, an empty `sensitive_data`, or `sensitive_data` without `client_key_version`; `404` if no record exists; `409` if `client_key_version` is lower than the stored one; `422` if the body holds no field to update (only ignored fields counts as none)
 
 ---
 

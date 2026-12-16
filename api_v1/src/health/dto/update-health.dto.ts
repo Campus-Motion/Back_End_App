@@ -1,4 +1,11 @@
-import { IsDateString, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsDateString,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 
 export class UpdateHealthDto {
   // Plaintext only for client_key_version 1; version 2 keeps it encrypted
@@ -8,8 +15,10 @@ export class UpdateHealthDto {
   @IsOptional()
   born?: string;
 
-  // E2EE fields — always arrive as Base64 ciphertext
+  // E2EE fields — always arrive as Base64 ciphertext. client_key_version is
+  // required with sensitive_data (checked in HealthService.update).
   @IsString()
+  @IsNotEmpty()
   @IsOptional()
   sensitive_data?: string;
 

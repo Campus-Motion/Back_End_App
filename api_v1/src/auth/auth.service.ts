@@ -221,7 +221,7 @@ export class AuthService {
     dto: {
       current_password: string;
       new_password: string;
-      key_envelope?: string;
+      key_envelope?: string | null;
     },
     ctx?: AuditContext,
   ) {
@@ -254,7 +254,7 @@ export class AuthService {
     const newHash = await argon2.hash(dto.new_password);
     await this.sql.begin(async (tx: any) => {
       await tx`UPDATE user_secret SET password_hash = ${newHash} WHERE id = ${userId}`;
-      if (dto.key_envelope === undefined) return;
+      if (dto.key_envelope == null) return;
       await tx`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
       await tx`
         INSERT INTO user_key_envelopes (user_id, key_envelope, updated_at)

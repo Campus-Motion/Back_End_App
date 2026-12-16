@@ -21,6 +21,15 @@ const SENSITIVE_FIELDS: (keyof UpdateHealthDto)[] = [
   'born',
 ];
 
+/**
+ * PUT /health fields that are accepted so a client can send its whole record,
+ * but ignored: both are fixed when the record is created.
+ */
+const IGNORED_UPDATE_FIELDS: (keyof UpdateHealthDto)[] = [
+  'consent_given_at',
+  'retain_until',
+];
+
 @Injectable()
 export class HealthService {
   constructor(
@@ -74,8 +83,6 @@ export class HealthService {
   // ─── GET /health ───────────────────────────────────────────────────────────
 
   async findOwn(user: { id: number }) {
-    console.log('findOwn user.id =', user.id);
-
     return this.apiDb.begin(async (tx: any) => {
       await tx`SELECT set_config('app.current_user_id', ${String(user.id)}, true)`;
 
@@ -86,8 +93,6 @@ export class HealthService {
       FROM health_data
       WHERE user_id = ${user.id}
     `;
-
-      console.log('RLS-aware health_data row =', row);
 
       if (!row.length) {
         throw new NotFoundException('No health data found for this user');
@@ -116,13 +121,11 @@ export class HealthService {
       );
     }
 
+    const encrypted = dto.client_key_version >= ENCRYPTED_KEY_VERSION;
+    // Plaintext born is kept only for version 1 records.
+    const born = encrypted ? null : (dto.born ?? null);
+
     let record: any;
-    console.log(
-      'Creating health record with DTO:',
-      dto,
-      'for user ID:',
-      user.id,
-    );
     try {
       [record] = await this.apiDb`
         WITH set_ctx AS (
@@ -134,7 +137,7 @@ export class HealthService {
         )
         SELECT
           ${user.id},
-          ${dto.client_key_version >= ENCRYPTED_KEY_VERSION ? null : (dto.born ?? null)}::date,
+          ${born}::date,
           ${dto.sensitive_data},
           ${dto.client_key_version},
           ${dto.consent_given_at}::timestamp,
@@ -157,7 +160,14 @@ export class HealthService {
       action: 'health.create',
       target_id: record.id,
       newValue: {
-        fields_written: Object.keys(dto),
+        // Only what was stored: born is dropped for encrypted records and
+        // retain_until is always set by the server.
+        fields_written: [
+          ...(born !== null ? ['born'] : []),
+          'sensitive_data',
+          'client_key_version',
+          'consent_given_at',
+        ],
         client_key_version: dto.client_key_version,
         note: 'Sensitive data stored as E2EE ciphertext — values not logged',
       },
@@ -174,8 +184,20 @@ export class HealthService {
     user: { id: number; username: string },
     ctx?: AuditContext,
   ) {
-    if (Object.keys(dto).length === 0) {
+    const fieldsUpdated = (
+      Object.keys(dto) as (keyof UpdateHealthDto)[]
+    ).filter((f) => dto[f] !== undefined && !IGNORED_UPDATE_FIELDS.includes(f));
+    if (fieldsUpdated.length === 0) {
       throw new UnprocessableEntityException('No fields provided to update');
+    }
+    // Without a version, the server could not tell plain JSON from ciphertext.
+    if (
+      dto.sensitive_data !== undefined &&
+      dto.client_key_version === undefined
+    ) {
+      throw new BadRequestException(
+        'client_key_version is required with sensitive_data',
+      );
     }
 
     const changedSensitiveFields = SENSITIVE_FIELDS.filter(
@@ -185,19 +207,41 @@ export class HealthService {
     const updated = await this.apiDb.begin(async (tx: any) => {
       await tx`SELECT set_config('app.current_user_id', ${String(user.id)}, true)`;
 
-      // An encrypted record (the version sent now, or already stored) keeps no
-      // plaintext health value.
-      const encrypted = tx`COALESCE(${dto.client_key_version ?? null}::integer, client_key_version, 1) >= ${ENCRYPTED_KEY_VERSION}`;
+      const [current] = (await tx`
+        SELECT client_key_version
+        FROM health_data
+        WHERE user_id = ${user.id}
+        FOR UPDATE
+      `) as { client_key_version: number | null }[];
+      if (!current) {
+        throw new NotFoundException(
+          'No health data found — create it first with POST /health',
+        );
+      }
+
+      // An older app must not overwrite an encrypted record with plaintext,
+      // nor tag plaintext with the newer version.
+      const storedVersion = current.client_key_version ?? 1;
+      const version = dto.client_key_version ?? storedVersion;
+      if (version < storedVersion) {
+        throw new ConflictException(
+          `Health data is stored at client_key_version ${storedVersion}; update the app to save it`,
+        );
+      }
+
+      // An encrypted record keeps no plaintext health value.
+      const encrypted = version >= ENCRYPTED_KEY_VERSION;
+      const born = encrypted ? null : (dto.born ?? null);
 
       const rows = await tx`
       UPDATE health_data SET
-        born                 = CASE WHEN ${encrypted} THEN NULL
-                                    ELSE COALESCE(${dto.born ?? null}::date, born) END,
-        weight_kg            = CASE WHEN ${encrypted} THEN NULL ELSE weight_kg END,
-        height_cm            = CASE WHEN ${encrypted} THEN NULL ELSE height_cm END,
-        heart_rate_bpm       = CASE WHEN ${encrypted} THEN NULL ELSE heart_rate_bpm END,
-        sensitive_data       = COALESCE(${dto.sensitive_data ?? null},     sensitive_data),
-        client_key_version   = COALESCE(${dto.client_key_version ?? null}, client_key_version),
+        born                 = CASE WHEN ${encrypted}::boolean THEN NULL
+                                    ELSE COALESCE(${born}::date, born) END,
+        weight_kg            = CASE WHEN ${encrypted}::boolean THEN NULL ELSE weight_kg END,
+        height_cm            = CASE WHEN ${encrypted}::boolean THEN NULL ELSE height_cm END,
+        heart_rate_bpm       = CASE WHEN ${encrypted}::boolean THEN NULL ELSE heart_rate_bpm END,
+        sensitive_data       = COALESCE(${dto.sensitive_data ?? null}, sensitive_data),
+        client_key_version   = ${version},
         measured_at          = NOW()
       WHERE health_data.user_id = ${user.id}
       RETURNING
@@ -215,30 +259,28 @@ export class HealthService {
         health_data.measured_at
     `;
 
-      if (!rows.length) {
-        throw new NotFoundException(
-          'No health data found — create it first with POST /health',
-        );
-      }
-
-      return rows[0];
+      return { row: rows[0], encrypted };
     });
+
+    // A born sent for an encrypted record was dropped, so it is not logged.
+    const stored = (f: keyof UpdateHealthDto) =>
+      !(updated.encrypted && f === 'born');
 
     await this.log({
       user_id: user.id,
       username: user.username,
       action: 'health.update',
-      target_id: updated.id,
+      target_id: updated.row.id,
       newValue: {
-        fields_updated: Object.keys(dto),
-        sensitive_fields_touched: changedSensitiveFields,
+        fields_updated: fieldsUpdated.filter(stored),
+        sensitive_fields_touched: changedSensitiveFields.filter(stored),
         client_key_version: dto.client_key_version ?? null,
         note: 'Sensitive data stored as E2EE ciphertext — values not logged',
       },
       ctx,
     });
 
-    return updated;
+    return updated.row;
   }
 
   // ─── DELETE /health — GDPR hard-delete ────────────────────────────────────

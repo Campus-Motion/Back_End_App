@@ -473,9 +473,11 @@ CREATE POLICY health_data_isolation ON health_data
 -- The password-wrapped health data key: owner only, no admin_role grant.
 CREATE TABLE user_key_envelopes (
     user_id      INTEGER   PRIMARY KEY,
-    key_envelope TEXT      NOT NULL CHECK (char_length(key_envelope) <= 2048),
+    key_envelope TEXT      NOT NULL,
     updated_at   TIMESTAMP NOT NULL DEFAULT NOW(),
 
+    CONSTRAINT chk_user_key_envelopes_length
+        CHECK (char_length(key_envelope) BETWEEN 1 AND 2048),
     CONSTRAINT fk_user_key_envelopes_user
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
