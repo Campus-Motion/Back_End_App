@@ -27,9 +27,10 @@ import { JwtGuard } from '../auth/jwt.guard';
 import { photoUploadConfig } from '../common/multer/multer.config';
 import { UpdatePreferencesDto } from './dto/update-preference.dto';
 import { QueryEventDto } from '../events/dto/query-event.dto';
-import { SearchUsersDto } from './dto/search-users.dto';
 import { ActivitiesService } from '../activities/activities.service';
 import { QueryActivitiesDto } from '../activities/dto/query-activities.dto';
+import { QueryActivityStatsDto } from '../activities/dto/query-activity-stats.dto';
+import { SearchUsersDto } from './dto/search-users.dto';
 
 const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const uploadsRoot = join(__dirname, '..', '..', 'uploads');
@@ -80,6 +81,17 @@ export class UsersController {
     @Req() req: { user: { id: number } },
   ) {
     return this.activitiesService.findMine(req.user.id, query);
+  }
+
+  // GET /users/me/activities/stats — aggregated personal activity statistics
+  @Get('me/activities/stats')
+  @UseGuards(JwtGuard)
+  @Header('Cache-Control', 'no-store')
+  getMyActivityStats(
+    @Query() query: QueryActivityStatsDto,
+    @Req() req: { user: { id: number } },
+  ) {
+    return this.activitiesService.getUserStats(req.user.id, query);
   }
 
   // PUT /users/me
