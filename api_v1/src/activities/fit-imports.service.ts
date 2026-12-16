@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   PayloadTooLargeException,
@@ -155,6 +158,9 @@ export class FitImportsService {
       );
     }
     const metrics = computeWaypointSummaryMetrics(points);
+    const fitFingerprint = createHash('sha256')
+      .update(file.buffer)
+      .digest('hex');
     // Parse and validate before starting writes. A failed batch rolls back everything.
     return this.db.begin(async (transaction) => {
       const sql = transaction as unknown as postgres.Sql;
@@ -171,7 +177,8 @@ export class FitImportsService {
           duration,
           distance_km,
           elevation_gain_m,
-          elevation_loss_m
+          elevation_loss_m,
+          fit_fingerprint
         )
         VALUES (
           ${userId},
@@ -184,8 +191,10 @@ export class FitImportsService {
           ${metrics.duration_minutes}::double precision * INTERVAL '1 minute',
           ${metrics.distance_km},
           ${metrics.elevation_gain_m},
-          ${metrics.elevation_loss_m}
+          ${metrics.elevation_loss_m},
+          ${fitFingerprint}
         )
+        ON CONFLICT (user_id, fit_fingerprint) WHERE fit_fingerprint IS NOT NULL DO NOTHING
         RETURNING
           id,
           title,
@@ -204,6 +213,21 @@ export class FitImportsService {
           waypoint_count,
           source
       `;
+      if (!activity) {
+        const [existing] = await sql<{ id: number }[]>`
+          SELECT id
+          FROM activities
+          WHERE user_id = ${userId}
+            AND fit_fingerprint = ${fitFingerprint}
+          LIMIT 1
+        `;
+        throw new ConflictException({
+          statusCode: HttpStatus.CONFLICT,
+          error: 'Conflict',
+          message: 'FIT file has already been imported',
+          activity_id: existing?.id ?? null,
+        });
+      }
       // Keep each INSERT below PostgreSQL's bound-parameter limit.
       for (let start = 0; start < points.length; start += 1000) {
         const slice = points.slice(start, start + 1000);
