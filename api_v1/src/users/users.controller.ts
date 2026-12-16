@@ -120,6 +120,16 @@ export class UsersController {
     return this.usersService.getKeyEnvelope(req.user.id);
   }
 
+  // First envelope only: 409 if one exists, so two devices signing in for the
+  // first time cannot each store their own key.
+  @Post('me/key-envelope')
+  @UseGuards(JwtGuard)
+  @HttpCode(HttpStatus.CREATED)
+  createKeyEnvelope(@Body() dto: KeyEnvelopeDto, @Req() req: any) {
+    return this.usersService.createKeyEnvelope(req.user.id, dto.key_envelope);
+  }
+
+  // Replaces the envelope, after a password reset made the old one unusable.
   @Put('me/key-envelope')
   @UseGuards(JwtGuard)
   putKeyEnvelope(@Body() dto: KeyEnvelopeDto, @Req() req: any) {

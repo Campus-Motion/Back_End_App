@@ -46,6 +46,13 @@ function putEnvelope(member: Member, body: unknown) {
     .send(body as object);
 }
 
+function postEnvelope(member: Member, body: unknown) {
+  return request(BASE_URL)
+    .post('/users/me/key-envelope')
+    .set('Authorization', `Bearer ${member.token}`)
+    .send(body as object);
+}
+
 function changePassword(member: Member, body: unknown) {
   return request(BASE_URL)
     .put('/auth/password')
@@ -70,12 +77,19 @@ describe('key envelope endpoints', () => {
     await getEnvelope(owner).expect(404);
   });
 
-  it('stores, returns and replaces the caller envelope', async () => {
-    const stored = await putEnvelope(owner, { key_envelope: 'first' }).expect(
-      200,
-    );
-    expect(stored.body).toMatchObject({ key_envelope: 'first' });
+  it('creates the first envelope, then refuses a second create with 409', async () => {
+    const created = await postEnvelope(owner, {
+      key_envelope: 'first',
+    }).expect(201);
+    expect(created.body).toMatchObject({ key_envelope: 'first' });
 
+    // A second device that also found no envelope loses the race.
+    await postEnvelope(owner, { key_envelope: 'competing' }).expect(409);
+    const read = await getEnvelope(owner).expect(200);
+    expect(read.body).toMatchObject({ key_envelope: 'first' });
+  });
+
+  it('replaces the caller envelope with PUT', async () => {
     await putEnvelope(owner, { key_envelope: 'second' }).expect(200);
     const read = await getEnvelope(owner).expect(200);
     expect(read.body).toMatchObject({ key_envelope: 'second' });
@@ -83,7 +97,7 @@ describe('key envelope endpoints', () => {
 
   it('never shows one member the envelope of another', async () => {
     await getEnvelope(other).expect(404);
-    await putEnvelope(other, { key_envelope: 'other' }).expect(200);
+    await postEnvelope(other, { key_envelope: 'other' }).expect(201);
     const read = await getEnvelope(owner).expect(200);
     expect(read.body).toMatchObject({ key_envelope: 'second' });
   });
@@ -96,6 +110,7 @@ describe('key envelope endpoints', () => {
     ['for another member', { key_envelope: 'x', user_id: 1 }],
   ])('rejects a %s envelope with 400', async (_case, body) => {
     await putEnvelope(owner, body).expect(400);
+    await postEnvelope(owner, body).expect(400);
     const read = await getEnvelope(owner).expect(200);
     expect(read.body).toMatchObject({ key_envelope: 'second' });
   });
@@ -104,6 +119,10 @@ describe('key envelope endpoints', () => {
     await request(BASE_URL).get('/users/me/key-envelope').expect(401);
     await request(BASE_URL)
       .put('/users/me/key-envelope')
+      .send({ key_envelope: 'x' })
+      .expect(401);
+    await request(BASE_URL)
+      .post('/users/me/key-envelope')
       .send({ key_envelope: 'x' })
       .expect(401);
   });
@@ -116,7 +135,7 @@ describe('PUT /auth/password with key_envelope', () => {
     member = await signUpAndIn(
       `password_envelope_${Math.random().toString(36).slice(2, 8)}`,
     );
-    await putEnvelope(member, { key_envelope: 'before' }).expect(200);
+    await postEnvelope(member, { key_envelope: 'before' }).expect(201);
   });
 
   it('saves the new password and the envelope together', async () => {

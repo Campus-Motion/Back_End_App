@@ -352,9 +352,20 @@ Get the caller's health data key envelope: the key that encrypts health data on 
 
 ---
 
+#### `POST /users/me/key-envelope`
+
+Store the caller's first key envelope. The app does this at the first sign-in. It never replaces an envelope: if two devices sign in for the first time together, the second gets `409` and must open the stored envelope with `GET` instead of creating its own key, so the health record stays readable.
+
+- **Access:** Authenticated (own only)
+- **Body:** `{ "key_envelope": "{...}" }`, a non-empty string of at most 2048 characters
+- **Returns:** `201` with the stored envelope, as for `GET`
+- **Errors:** `400` if `key_envelope` is missing, empty or too long, `409` if an envelope is already stored
+
+---
+
 #### `PUT /users/me/key-envelope`
 
-Store or replace the caller's key envelope. The app does this at the first sign-in, and after a password the old envelope cannot open (the health record it protected is then deleted with `DELETE /health`).
+Replace the caller's key envelope. The app does this only after a password the stored envelope cannot open (a reset); the health record that envelope protected is unreadable and is deleted with `DELETE /health`. A password change goes through `PUT /auth/password` instead.
 
 - **Access:** Authenticated (own only)
 - **Body:** `{ "key_envelope": "{...}" }`, a non-empty string of at most 2048 characters

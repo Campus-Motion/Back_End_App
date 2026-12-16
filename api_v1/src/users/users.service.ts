@@ -234,6 +234,20 @@ export class UsersService {
     return row;
   }
 
+  async createKeyEnvelope(userId: number, keyEnvelope: string) {
+    const [row] = await this.apiDb.begin(async (tx: any) => {
+      await tx`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
+      return tx`
+        INSERT INTO user_key_envelopes (user_id, key_envelope, updated_at)
+        VALUES (${userId}, ${keyEnvelope}, NOW())
+        ON CONFLICT (user_id) DO NOTHING
+        RETURNING key_envelope, updated_at
+      `;
+    });
+    if (!row) throw new ConflictException('A key envelope is already stored');
+    return row;
+  }
+
   async putKeyEnvelope(userId: number, keyEnvelope: string) {
     const [row] = await this.apiDb.begin(async (tx: any) => {
       await tx`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
