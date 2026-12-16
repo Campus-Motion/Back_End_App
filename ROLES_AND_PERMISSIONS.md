@@ -47,15 +47,18 @@ Does the role have GRANT on this table?
 
 Used exclusively by the authentication service (register / login).
 
-| Permission                       | Tables          |
-| -------------------------------- | --------------- |
-| `SELECT`                         | `users`         |
-| `SELECT, INSERT, UPDATE, DELETE` | `user_secret`   |
-| No access                        | Everything else |
+| Permission                       | Tables                                   |
+| -------------------------------- | ---------------------------------------- |
+| `SELECT`                         | `users`                                  |
+| `SELECT, INSERT, UPDATE, DELETE` | `user_secret`                            |
+| `SELECT, INSERT, UPDATE`         | `user_key_envelopes` (own row only, RLS) |
+| No access                        | Everything else                          |
 
 **Why so limited:** This role only needs to check passwords and create accounts.
 It deliberately cannot read activities, health data, or any other user content.
 Isolation ensures a bug in the auth service cannot leak application data.
+Its only other table is `user_key_envelopes`, so that `PUT /auth/password` can
+save the re-wrapped health data key in the same transaction as the new password.
 
 ---
 
@@ -66,15 +69,17 @@ Used by all authenticated API endpoints (activities, events, news, health data, 
 | Permission                       | Tables                                                                                                                                                                |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SELECT, INSERT, UPDATE, DELETE` | `locations`, `users`, `health_data`, `events`, `event_participants`, `activities`, `activity_waypoints`, `news`, `comments`, `likes`, `user_follows`, `notifications` |
+| `SELECT, INSERT, UPDATE`         | `user_key_envelopes`                                                                                                                                                  |
 | No access                        | `user_secret`, `audit_log`                                                                                                                                            |
 
 **Row-Level Security (RLS) further restricts this role at query time:**
 
-| Table           | RLS Rule                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------ |
-| `activities`    | SELECT: own rows + rows where `is_public = TRUE`. INSERT / UPDATE / DELETE: own rows only. |
-| `health_data`   | All operations: own row only (matched by `app.current_user_id` session variable).          |
-| `notifications` | All operations: own rows only.                                                             |
+| Table                | RLS Rule                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------ |
+| `activities`         | SELECT: own rows + rows where `is_public = TRUE`. INSERT / UPDATE / DELETE: own rows only. |
+| `health_data`        | All operations: own row only (matched by `app.current_user_id` session variable).          |
+| `notifications`      | All operations: own rows only.                                                             |
+| `user_key_envelopes` | All operations: own row only (`app.current_user_id`), for `api_role` and `auth_role`.      |
 
 `api_role` has broad table GRANTs, but RLS ensures every query is automatically
 scoped to the requesting user. No application-level filter is needed — the DB enforces it.
@@ -89,7 +94,7 @@ Used exclusively by admin API endpoints (`/admin/*`).
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SELECT, INSERT, UPDATE, DELETE` | `locations`, `users`, `events`, `event_participants`, `activities`, `activity_waypoints`, `news`, `comments`, `likes`, `user_follows`, `notifications`, `audit_log` |
 | `SELECT` only                    | `user_secret` (read-only, for account investigation)                                                                                                                |
-| No access                        | `health_data`                                                                                                                                                       |
+| No access                        | `health_data`, `user_key_envelopes`                                                                                                                                 |
 
 **Special attribute:** `BYPASSRLS`
 
@@ -97,8 +102,10 @@ This allows `admin_role` to see all rows in tables where it has GRANT permission
 bypassing the RLS user-scoping filters. This is how an admin can list all users'
 activities or all notifications for moderation.
 
-`BYPASSRLS` has **no effect** on `health_data` because `admin_role` has no GRANT
-on that table. The permission wall stops the query before RLS even evaluates.
+`BYPASSRLS` has **no effect** on `health_data` or `user_key_envelopes` because
+`admin_role` has no GRANT on those tables. The permission wall stops the query
+before RLS even evaluates. Deleting a user still removes both rows, through
+`ON DELETE CASCADE`, which runs with the table owner's rights.
 
 ---
 

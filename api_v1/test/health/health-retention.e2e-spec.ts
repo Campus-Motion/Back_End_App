@@ -92,7 +92,11 @@ describe('health retention', () => {
     const res = await request(BASE_URL)
       .put('/health')
       .set('Authorization', `Bearer ${current}`)
-      .send({ weight_kg: '70.5', retain_until: '2099-01-01' })
+      .send({
+        sensitive_data: 'Y2lwaGVy',
+        client_key_version: 1,
+        retain_until: '2099-01-01',
+      })
       .expect(200);
     expect((res.body as { retain_until: string }).retain_until).not.toContain(
       '2099',

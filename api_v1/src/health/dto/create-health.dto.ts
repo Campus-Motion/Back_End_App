@@ -9,8 +9,11 @@ import {
 } from 'class-validator';
 
 export class CreateHealthDto {
+  // Plaintext only for client_key_version 1; version 2 keeps it encrypted
+  // inside sensitive_data.
   @IsDateString()
-  born!: string; // YYYY-MM-DD
+  @IsOptional()
+  born?: string; // YYYY-MM-DD
 
   @IsString()
   @IsNotEmpty()
