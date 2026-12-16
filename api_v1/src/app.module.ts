@@ -9,6 +9,7 @@ import { UsersModule } from './users/users.module';
 import { AdminModule } from './admin/admin.module';
 import { APP_FILTER } from '@nestjs/core';
 import { ForbiddenExceptionFilter } from './common/filters/forbidden_exception.filter';
+import { AuditRetentionService } from './common/audit-retention.service';
 import { LocationModule } from './location/location.module';
 import { CommentsModule } from './comments/comments.module';
 import { LikesModule } from './likes/likes.module';
@@ -38,6 +39,7 @@ import { RoutesModule } from './routes/routes.module';
       provide: APP_FILTER,
       useClass: ForbiddenExceptionFilter,
     },
+    AuditRetentionService,
   ],
 })
 export class AppModule {}
