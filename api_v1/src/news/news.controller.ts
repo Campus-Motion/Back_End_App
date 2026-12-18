@@ -30,6 +30,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import { join } from 'path';
 import { photoUploadConfig } from '../common/multer/multer.config';
 import { Throttle } from '@nestjs/throttler';
+import { PUBLIC_READ_THROTTLE } from '../common/throttler.config';
 
 const Roles = (...roles: string[]) => SetMetadata('roles', roles);
 
@@ -42,7 +43,7 @@ export class NewsController {
   constructor(private readonly newsService: NewsService) {}
 
   @Get()
-  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Throttle(PUBLIC_READ_THROTTLE)
   findAll(@Query() query: QueryNewsDto) {
     return this.newsService.findAll(query, false);
   }
@@ -56,7 +57,7 @@ export class NewsController {
   }
 
   @Get(':id')
-  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Throttle(PUBLIC_READ_THROTTLE)
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.newsService.findOne(id);
   }

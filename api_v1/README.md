@@ -50,7 +50,9 @@ $ npm run start:prod
 # unit tests
 $ npm run test
 
-# e2e tests
+# e2e tests, against a local server started with DISABLE_THROTTLE=true
+# (the suite signs up and signs in more than the 5-a-minute auth limit allows;
+# the flag is ignored when NODE_ENV=production)
 $ npm run test:e2e
 
 # test coverage
