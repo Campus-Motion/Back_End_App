@@ -203,6 +203,7 @@ CREATE TABLE activities (
     elevation_loss_m INTEGER        CHECK (elevation_loss_m >= 0),
     waypoint_count   INTEGER        NOT NULL DEFAULT 0 CHECK (waypoint_count >= 0),
     source           VARCHAR(16)    NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'live', 'fit_import')),
+    fit_fingerprint  VARCHAR(64),
 
     CONSTRAINT fk_activity_user
         FOREIGN KEY (user_id)  REFERENCES users (id)  ON DELETE CASCADE,
@@ -409,6 +410,9 @@ CREATE TRIGGER trigger_news_published_at
 -- ─────────────────────────────────────────
 CREATE INDEX idx_activities_user_id        ON activities (user_id);
 CREATE INDEX idx_activities_user_started   ON activities (user_id, started_at DESC, id DESC);
+CREATE UNIQUE INDEX idx_activities_user_fit_fingerprint
+    ON activities (user_id, fit_fingerprint)
+    WHERE fit_fingerprint IS NOT NULL;
 CREATE INDEX idx_activities_event_id       ON activities (event_id);
 CREATE INDEX idx_activities_is_public      ON activities (is_public);
 CREATE INDEX idx_health_data_user_id       ON health_data (user_id);
@@ -721,3 +725,27 @@ SELECT setval('events_id_seq', (SELECT MAX(id) FROM events));
 SELECT setval('health_data_id_seq', (SELECT MAX(id) FROM health_data));
 SELECT setval('news_id_seq', (SELECT MAX(id) FROM news));
 SELECT setval('locations_id_seq', (SELECT MAX(id) FROM locations));
+
+
+-- ─────────────────────────────────────────
+-- Audit log retention (also in migrations/007_purge_expired_audit_log.sql)
+-- ─────────────────────────────────────────
+-- Entries are kept 12 months, as the privacy policy states. No role may DELETE
+-- from audit_log, so the purge is a SECURITY DEFINER function with the period
+-- fixed inside it, and only audit_writer may run it.
+CREATE OR REPLACE FUNCTION purge_expired_audit_log()
+RETURNS INTEGER
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  WITH purged AS (
+    DELETE FROM audit_log
+    WHERE performed_at < NOW() - INTERVAL '12 months'
+    RETURNING 1
+  )
+  SELECT COUNT(*)::INTEGER FROM purged;
+$$;
+
+REVOKE ALL ON FUNCTION purge_expired_audit_log() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION purge_expired_audit_log() TO audit_writer;

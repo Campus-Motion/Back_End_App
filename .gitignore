@@ -1,5 +1,5 @@
 .env
-
+route_planner/data/
 # Self-hosted map tile data and build artifacts (never commit binaries)
 *.mbtiles
 *.mbtiles.new

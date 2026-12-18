@@ -1,5 +1,13 @@
-import { NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import type postgres from 'postgres';
+import {
+  decodeActivityCursor,
+  encodeActivityCursor,
+} from '../../src/activities/activity-cursor';
 import {
   ActivitiesService,
   ActivityRow,
@@ -506,5 +514,217 @@ describe('ActivitiesService', () => {
       waypoints: [],
     });
     expect(queries).toHaveLength(2);
+  });
+
+  it('erases all waypoints for an owned activity and resets waypoint_count to 0 while keeping summary metrics', async () => {
+    const { apiDb, adminDb, queries } = createMockDb([
+      [], // set_config
+      [{ id: 10, user_id: 5 }], // ownership + FOR UPDATE lock
+      [{ id: 101 }, { id: 102 }, { id: 103 }], // DELETE FROM activity_waypoints RETURNING id
+      [], // UPDATE activities SET waypoint_count = 0
+    ]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    await expect(service.deleteWaypoints(5, 10)).resolves.toEqual({
+      message: 'Activity waypoints deleted',
+      activity_id: 10,
+      deleted: 3,
+      waypoint_count: 0,
+    });
+
+    expect(queries[0].values).toEqual(['5']);
+    expect(queries[1].text).toContain('FOR UPDATE');
+    expect(queries[1].values).toEqual([10]);
+    expect(queries[2].text).toContain(
+      'DELETE FROM activity_waypoints WHERE activity_id = ? RETURNING id',
+    );
+    expect(queries[2].values).toEqual([10]);
+    expect(queries[3].text).toContain(
+      'UPDATE activities SET waypoint_count = 0',
+    );
+    expect(queries[3].text).not.toContain('duration');
+    expect(queries[3].text).not.toContain('distance_km');
+    expect(queries[3].text).not.toContain('elevation_gain_m');
+    expect(queries[3].text).not.toContain('elevation_loss_m');
+    expect(queries[3].values).toEqual([10]);
+  });
+
+  it('is idempotent when deleting waypoints on an owned activity with zero waypoints', async () => {
+    const { apiDb, adminDb } = createMockDb([
+      [], // set_config
+      [{ id: 10, user_id: 5 }], // ownership + FOR UPDATE lock
+      [], // DELETE returns 0 rows
+      [], // UPDATE activities
+    ]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    await expect(service.deleteWaypoints(5, 10)).resolves.toEqual({
+      message: 'Activity waypoints deleted',
+      activity_id: 10,
+      deleted: 0,
+      waypoint_count: 0,
+    });
+  });
+
+  it('throws NotFoundException in deleteWaypoints when activity does not exist or is hidden by RLS', async () => {
+    const { apiDb, adminDb, queries } = createMockDb([
+      [], // set_config
+      [], // SELECT FOR UPDATE returns no row
+    ]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    await expect(service.deleteWaypoints(5, 999)).rejects.toThrow(
+      NotFoundException,
+    );
+    expect(queries).toHaveLength(2);
+  });
+
+  it('throws ForbiddenException in deleteWaypoints when activity belongs to another user', async () => {
+    const { apiDb, adminDb, queries } = createMockDb([
+      [], // set_config
+      [{ id: 10, user_id: 99 }], // owned by another user
+    ]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    await expect(service.deleteWaypoints(5, 10)).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(queries).toHaveLength(2);
+  });
+
+  it('findMine filters strictly by user_id, orders by (started_at DESC, id DESC), and returns next_cursor when has_more is true', async () => {
+    const { apiDb, adminDb, queries } = createMockDb([
+      [], // set_config
+      [
+        {
+          ...makeRow({
+            id: 30,
+            user_id: 5,
+            started_at: '2026-11-26T08:00:00.654321Z',
+            duration: '45.5',
+            distance_km: '12.345',
+          }),
+          cursor_started_at: '2026-11-26T08:00:00.654321Z',
+        },
+        {
+          ...makeRow({
+            id: 29,
+            user_id: 5,
+            started_at: '2026-11-25T08:00:00.123456Z',
+            is_public: true,
+          }),
+          cursor_started_at: '2026-11-25T08:00:00.123456Z',
+        },
+        {
+          ...makeRow({
+            id: 28,
+            user_id: 5,
+            started_at: '2026-11-24T08:00:00.000000Z',
+          }),
+          cursor_started_at: '2026-11-24T08:00:00.000000Z',
+        },
+      ],
+    ]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    const page = await service.findMine(5, { limit: 2 });
+
+    expect(page.data).toHaveLength(2);
+    expect(page.data.map((a) => a.id)).toEqual([30, 29]);
+    expect(page.data[0].duration).toBe(45.5);
+    expect(page.data[0].distance_km).toBe(12.345);
+    expect(page.data[0]).not.toHaveProperty('cursor_started_at');
+    expect(page.meta.limit).toBe(2);
+    expect(page.meta.has_more).toBe(true);
+    expect(page.meta.next_cursor).toBeTruthy();
+    expect(decodeActivityCursor(page.meta.next_cursor!)).toEqual({
+      startedAt: '2026-11-25T08:00:00.123456Z',
+      id: 29,
+    });
+
+    expect(queries[0].text).toContain("set_config('app.current_user_id'");
+    expect(queries[0].values).toEqual(['5']);
+    expect(queries[1].text).toContain('WHERE user_id = ?');
+    expect(queries[1].text).toContain('ORDER BY started_at DESC, id DESC');
+    expect(queries[1].text).toContain('LIMIT ?');
+    expect(queries[1].values).toEqual([5, 3]);
+  });
+
+  it('findMine returns has_more=false and next_cursor=null when row count equals limit', async () => {
+    const { apiDb, adminDb } = createMockDb([
+      [],
+      [
+        {
+          ...makeRow({ id: 2, user_id: 5 }),
+          cursor_started_at: '2026-11-26T08:00:00.000000Z',
+        },
+        {
+          ...makeRow({ id: 1, user_id: 5 }),
+          cursor_started_at: '2026-11-25T08:00:00.000000Z',
+        },
+      ],
+    ]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    const page = await service.findMine(5, { limit: 2 });
+    expect(page.data).toHaveLength(2);
+    expect(page.meta).toEqual({
+      limit: 2,
+      has_more: false,
+      next_cursor: null,
+    });
+  });
+
+  it('findMine binds type, public, after, before, and keyset cursor filters together', async () => {
+    const cursor = encodeActivityCursor({
+      startedAt: '2026-11-25T08:00:00.123456Z',
+      id: 29,
+    });
+    const { apiDb, adminDb, queries } = createMockDb([[], []]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    const page = await service.findMine(5, {
+      limit: 10,
+      cursor,
+      type: 'run',
+      public: false,
+      after: '2026-11-01T00:00:00Z',
+      before: '2026-12-01T00:00:00Z',
+    });
+
+    expect(page).toEqual({
+      data: [],
+      meta: { limit: 10, has_more: false, next_cursor: null },
+    });
+
+    const selectQuery = queries[1];
+    expect(selectQuery.text).toContain('WHERE user_id = ?');
+    expect(selectQuery.text).toContain('AND type = ?');
+    expect(selectQuery.text).toContain('AND is_public = ?');
+    expect(selectQuery.text).toContain('AND started_at > ?::timestamptz');
+    expect(selectQuery.text).toContain('AND started_at < ?::timestamptz');
+    expect(selectQuery.text).toContain(
+      'AND (started_at, id) < (?::timestamptz, ?)',
+    );
+    expect(selectQuery.values).toEqual([
+      5,
+      'run',
+      false,
+      '2026-11-01T00:00:00Z',
+      '2026-12-01T00:00:00Z',
+      '2026-11-25T08:00:00.123456Z',
+      29,
+      11,
+    ]);
+  });
+
+  it('findMine rejects a malformed cursor with BadRequestException before querying the DB', async () => {
+    const { apiDb, adminDb, queries } = createMockDb([]);
+    const service = new ActivitiesService(apiDb, adminDb);
+
+    await expect(
+      service.findMine(5, { cursor: 'not-valid-cursor' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(queries).toHaveLength(0);
   });
 });

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Inject,
@@ -8,6 +9,10 @@ import {
 import type { Sql } from 'postgres';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { AuditContext } from '../auth/auth.service';
+import {
+  USERNAME_PATTERN,
+  USERNAME_RULE_MESSAGE,
+} from '../auth/dto/register.dto';
 import { UpdatePreferencesDto } from './dto/update-preference.dto';
 import { QueryEventDto } from '../events/dto/query-event.dto';
 
@@ -131,11 +136,21 @@ export class UsersService {
   }
 
   async updateMe(userId: number, dto: UpdateUserDto) {
-    if (dto.username) {
-      const [conflict] = await this.apiDb`
-        SELECT id FROM users WHERE username = ${dto.username} AND id <> ${userId}
+    // `!= null` also skips an explicit null, which the update ignores.
+    if (dto.username != null) {
+      const [current] = await this.apiDb`
+        SELECT username FROM users WHERE id = ${userId}
       `;
-      if (conflict) throw new ConflictException('Username already taken');
+      // An unchanged username is accepted even if it predates the rules.
+      if (dto.username !== current?.username) {
+        if (!USERNAME_PATTERN.test(dto.username)) {
+          throw new BadRequestException(USERNAME_RULE_MESSAGE);
+        }
+        const [conflict] = await this.apiDb`
+          SELECT id FROM users WHERE username = ${dto.username} AND id <> ${userId}
+        `;
+        if (conflict) throw new ConflictException('Username already taken');
+      }
     }
 
     if (dto.email) {
@@ -176,7 +191,7 @@ export class UsersService {
 
     await this.apiDb`
     UPDATE users
-    SET deletion_requested_at = NOW(), updated_at = NOW()
+    SET deletion_requested_at = COALESCE(deletion_requested_at, NOW()), updated_at = NOW()
     WHERE id = ${userId}
   `;
 
@@ -269,7 +284,7 @@ export class UsersService {
     const [user] = await this.apiDb`
       SELECT id, username, photo_url, section, role, created_at
       FROM users
-      WHERE id = ${id}
+      WHERE id = ${id} AND deletion_requested_at IS NULL
     `;
     if (!user) throw new NotFoundException(`User #${id} not found`);
     return user;
@@ -306,7 +321,7 @@ export class UsersService {
 
   async getFollowers(targetId: number, limit = 20, cursor?: number) {
     const [target] = await this
-      .apiDb`SELECT id FROM users WHERE id = ${targetId}`;
+      .apiDb`SELECT id FROM users WHERE id = ${targetId} AND deletion_requested_at IS NULL`;
     if (!target) throw new NotFoundException(`User #${targetId} not found`);
 
     const rows = await this.apiDb`
@@ -314,13 +329,16 @@ export class UsersService {
       FROM user_follows uf
       JOIN users u ON u.id = uf.follower_id
       WHERE uf.following_id = ${targetId}
+        AND u.deletion_requested_at IS NULL
         ${cursor ? this.apiDb`AND u.id < ${cursor}` : this.apiDb``}
       ORDER BY uf.created_at DESC
       LIMIT ${limit}
     `;
 
     const [{ total }] = await this.apiDb`
-      SELECT COUNT(*)::int AS total FROM user_follows WHERE following_id = ${targetId}
+      SELECT COUNT(*)::int AS total
+      FROM user_follows uf JOIN users u ON u.id = uf.follower_id
+      WHERE uf.following_id = ${targetId} AND u.deletion_requested_at IS NULL
     `;
 
     return {
@@ -335,7 +353,8 @@ export class UsersService {
   }
 
   async getFollowing(userId: number, limit = 20, cursor?: number) {
-    const [user] = await this.apiDb`SELECT id FROM users WHERE id = ${userId}`;
+    const [user] = await this
+      .apiDb`SELECT id FROM users WHERE id = ${userId} AND deletion_requested_at IS NULL`;
     if (!user) throw new NotFoundException(`User #${userId} not found`);
 
     const rows = await this.apiDb`
@@ -343,13 +362,16 @@ export class UsersService {
       FROM user_follows uf
       JOIN users u ON u.id = uf.following_id
       WHERE uf.follower_id = ${userId}
+        AND u.deletion_requested_at IS NULL
         ${cursor ? this.apiDb`AND u.id < ${cursor}` : this.apiDb``}
       ORDER BY uf.created_at DESC
       LIMIT ${limit}
     `;
 
     const [{ total }] = await this.apiDb`
-      SELECT COUNT(*)::int AS total FROM user_follows WHERE follower_id = ${userId}
+      SELECT COUNT(*)::int AS total
+      FROM user_follows uf JOIN users u ON u.id = uf.following_id
+      WHERE uf.follower_id = ${userId} AND u.deletion_requested_at IS NULL
     `;
 
     return {
@@ -365,7 +387,7 @@ export class UsersService {
 
   async follow(followerId: number, followingId: number) {
     const [target] = await this
-      .apiDb`SELECT id FROM users WHERE id = ${followingId}`;
+      .apiDb`SELECT id FROM users WHERE id = ${followingId} AND deletion_requested_at IS NULL`;
     if (!target) throw new NotFoundException(`User #${followingId} not found`);
 
     try {

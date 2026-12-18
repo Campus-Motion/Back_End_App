@@ -8,14 +8,40 @@ import postgres from 'postgres';
 import {
   ActivityResponse,
   ActivityRow,
+  ActivityStatsBucket,
+  ActivityStatsResponse,
+  ActivityStatsRow,
   MetricWaypoint,
   computeWaypointSummaryMetrics,
   formatActivityRow,
+  formatActivityStatsRow,
 } from './activity-metrics';
+import { decodeActivityCursor, encodeActivityCursor } from './activity-cursor';
 import { CreateActivityDto } from './dto/create-activities.dto';
+import { QueryActivitiesDto } from './dto/query-activities.dto';
+import { QueryActivityStatsDto } from './dto/query-activity-stats.dto';
 import { UpdateActivityDto } from './dto/update-activity.dto';
 
-export type { ActivityResponse, ActivityRow };
+export type {
+  ActivityResponse,
+  ActivityRow,
+  ActivityStatsBucket,
+  ActivityStatsResponse,
+  ActivityStatsRow,
+};
+
+interface ActivityCursorRow extends ActivityRow {
+  cursor_started_at?: string;
+}
+
+export interface PersonalActivitiesPage {
+  data: ActivityResponse[];
+  meta: {
+    limit: number;
+    has_more: boolean;
+    next_cursor: string | null;
+  };
+}
 
 @Injectable()
 export class ActivitiesService {
@@ -47,6 +73,135 @@ export class ActivitiesService {
 
   private formatActivity(row: ActivityRow): ActivityResponse {
     return formatActivityRow(row);
+  }
+
+  private statsAggregateColumns(sql: postgres.Sql) {
+    return sql`
+      COUNT(*)::int AS activity_count,
+      (COUNT(*) FILTER (WHERE waypoint_count >= 2))::int AS gps_activity_count,
+      COALESCE(SUM(distance_km), 0)::double precision AS total_distance_km,
+      COALESCE(SUM(EXTRACT(EPOCH FROM duration) / 60.0), 0)::double precision AS total_duration_minutes,
+      SUM(elevation_gain_m)::bigint AS total_elevation_gain_m,
+      SUM(elevation_loss_m)::bigint AS total_elevation_loss_m,
+      (MAX(distance_km) FILTER (WHERE distance_km > 0))::double precision AS longest_distance_km,
+      (MAX(EXTRACT(EPOCH FROM duration) / 60.0) FILTER (WHERE duration > INTERVAL '0 seconds'))::double precision AS longest_duration_minutes,
+      MAX(
+        COALESCE(elevation_gain_m, 0)::bigint + COALESCE(elevation_loss_m, 0)::bigint
+      ) FILTER (
+        WHERE elevation_gain_m IS NOT NULL OR elevation_loss_m IS NOT NULL
+      ) AS biggest_total_climb_and_descent_m
+    `;
+  }
+
+  async getUserStats(
+    userId: number,
+    query: QueryActivityStatsDto = {},
+  ): Promise<ActivityStatsResponse> {
+    const type = query.type;
+    const after = query.after ? new Date(query.after) : null;
+    const before = query.before ? new Date(query.before) : null;
+
+    return this.api_db.begin(async (transaction) => {
+      const sql = transaction as unknown as postgres.Sql;
+      await sql`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
+
+      // RLS alone also allows public activities from other users: restrict ownership explicitly.
+      if (query.group_by === 'type') {
+        const rows = await sql<(ActivityStatsRow & { type: string })[]>`
+          SELECT
+            type,
+            ${this.statsAggregateColumns(sql)}
+          FROM activities
+          WHERE user_id = ${userId}
+            ${type ? sql`AND type = ${type}` : sql``}
+            ${after ? sql`AND started_at > ${after}` : sql``}
+            ${before ? sql`AND started_at < ${before}` : sql``}
+          GROUP BY type
+          ORDER BY type ASC
+        `;
+        const data: Record<string, ActivityStatsBucket> = {};
+        for (const row of rows) {
+          data[row.type] = formatActivityStatsRow(row);
+        }
+        return { data };
+      }
+
+      const [row] = await sql<ActivityStatsRow[]>`
+        SELECT
+          ${this.statsAggregateColumns(sql)}
+        FROM activities
+        WHERE user_id = ${userId}
+          ${type ? sql`AND type = ${type}` : sql``}
+          ${after ? sql`AND started_at > ${after}` : sql``}
+          ${before ? sql`AND started_at < ${before}` : sql``}
+      `;
+      return formatActivityStatsRow(row);
+    });
+  }
+
+  private stripCursorMetadata(row: ActivityCursorRow): ActivityRow {
+    const copy: Partial<ActivityCursorRow> = { ...row };
+    delete copy.cursor_started_at;
+    return copy as ActivityRow;
+  }
+
+  async findMine(
+    userId: number,
+    query: QueryActivitiesDto = {},
+  ): Promise<PersonalActivitiesPage> {
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const parsedCursor =
+      query.cursor !== undefined ? decodeActivityCursor(query.cursor) : null;
+
+    return this.api_db.begin(async (transaction) => {
+      const sql = transaction as unknown as postgres.Sql;
+      await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
+
+      const rows = await sql<ActivityCursorRow[]>`
+        SELECT
+          ${this.activityColumns()},
+          to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_started_at
+        FROM activities
+        WHERE user_id = ${userId}
+        ${query.type ? sql`AND type = ${query.type}` : sql``}
+        ${query.public !== undefined ? sql`AND is_public = ${query.public}` : sql``}
+        ${query.after ? sql`AND started_at > ${query.after}::timestamptz` : sql``}
+        ${query.before ? sql`AND started_at < ${query.before}::timestamptz` : sql``}
+        ${
+          parsedCursor
+            ? sql`AND (started_at, id) < (${parsedCursor.startedAt}::timestamptz, ${parsedCursor.id})`
+            : sql``
+        }
+        ORDER BY started_at DESC, id DESC
+        LIMIT ${limit + 1}
+      `;
+
+      const hasMore = rows.length > limit;
+      const pageRows = hasMore ? rows.slice(0, limit) : rows;
+      const lastRow = pageRows[pageRows.length - 1];
+      const nextCursor =
+        hasMore && lastRow
+          ? encodeActivityCursor({
+              startedAt:
+                lastRow.cursor_started_at ??
+                (lastRow.started_at instanceof Date
+                  ? lastRow.started_at.toISOString()
+                  : String(lastRow.started_at)),
+              id: lastRow.id,
+            })
+          : null;
+
+      return {
+        data: pageRows.map((row) =>
+          this.formatActivity(this.stripCursorMetadata(row)),
+        ),
+        meta: {
+          limit,
+          has_more: hasMore,
+          next_cursor: nextCursor,
+        },
+      };
+    });
   }
 
   async findAll(
@@ -367,6 +522,51 @@ export class ActivitiesService {
       WHERE activity_id = ${activityId}
       ORDER BY sequence_order ASC
     `;
+    });
+  }
+
+  async deleteWaypoints(userId: number, activityId: number) {
+    return this.api_db.begin(async (transaction) => {
+      const sql = transaction as unknown as postgres.Sql;
+      await sql`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
+
+      const [activity] = await sql<{ id: number; user_id: number }[]>`
+        SELECT id, user_id
+        FROM activities
+        WHERE id = ${activityId}
+        FOR UPDATE
+      `;
+      if (!activity) {
+        throw new NotFoundException(
+          `Activity #${activityId} not found or access denied`,
+        );
+      }
+      if (activity.user_id !== userId) {
+        throw new ForbiddenException(
+          'You can only delete waypoints from your own activities',
+        );
+      }
+
+      const deleted = await sql<{ id: number }[]>`
+        DELETE FROM activity_waypoints
+        WHERE activity_id = ${activityId}
+        RETURNING id
+      `;
+
+      await sql`
+        UPDATE activities
+        SET
+          waypoint_count = 0,
+          updated_at = NOW()
+        WHERE id = ${activityId}
+      `;
+
+      return {
+        message: 'Activity waypoints deleted',
+        activity_id: activityId,
+        deleted: deleted.length,
+        waypoint_count: 0,
+      };
     });
   }
 

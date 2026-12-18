@@ -142,6 +142,16 @@ export class ActivitiesController {
   getWaypoints(@Param('id', ParseIntPipe) activityId: number, @Req() req: any) {
     return this.activitiesService.getWaypoints(req.user.id, activityId);
   }
+
+  // DELETE /activities/:id/waypoints
+  @Delete(':id/waypoints')
+  @HttpCode(HttpStatus.OK)
+  deleteWaypoints(
+    @Param('id', ParseIntPipe) activityId: number,
+    @Req() req: { user: { id: number } },
+  ) {
+    return this.activitiesService.deleteWaypoints(req.user.id, activityId);
+  }
   // POST /activities/:id/photos
   @Post(':id/photos')
   @HttpCode(HttpStatus.CREATED)

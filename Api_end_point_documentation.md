@@ -35,7 +35,7 @@ Example: `GET /events?limit=5&after=2026-04-01T00:00:00Z`
 | --------- | --------- | ------- | --------------------------------------------------------------------------- |
 | `limit`   | `integer` | `20`    | Max number of results to return (max: `100`)                                |
 | `offset`  | `integer` | `0`     | Number of results to skip (for page-based pagination)                       |
-| `cursor`  | `integer` | —       | ID of the last item seen (for cursor-based pagination, preferred for feeds) |
+| `cursor`  | `string` / `integer` | — | Pagination cursor from `meta.next_cursor` (opaque base64url keyset token on `GET /users/me/activities`; numeric ID on legacy cursor endpoints) |
 | `after`   | `ISO8601` | —       | Filter results after this timestamp                                         |
 | `before`  | `ISO8601` | —       | Filter results before this timestamp                                        |
 | `type`    | `string`  | —       | Filter by type (activities only: `run`, `walk`, etc.)                       |
@@ -85,7 +85,7 @@ Create a new user account.
 { "message": "User registered successfully", "userId": 5 }
 ```
 
-- **Rules:** `username` non-empty, `email` a valid address, `password` at least 8 characters. No other fields are allowed.
+- **Rules:** `username` 3 to 30 characters, only letters, digits, `.` and `_`; `email` a valid address of at most 254 characters; `password` 8 to 128 characters. No other fields are allowed.
 - **Errors:** `400` if a field is missing or invalid (`message` is one string naming each problem, e.g. `"email must be an email. password must be at least 8 characters"`; this holds for all `/auth` routes, other endpoints return an array), `409` if the email or username is already in use, `429` after 5 requests in a minute from the same address (`message`: `"Too many requests. Wait a minute and try again."`)
 
 ---
@@ -107,7 +107,8 @@ Authenticate and receive a JWT.
 { "access_token": "eyJhbGci..." }
 ```
 
-- **Errors:** `400` if `email` or `password` is missing or empty (`message` is one string), `401` if credentials are invalid, `429` after 5 requests in a minute from the same address (same message as register)
+- **Rules:** `email` at most 254 characters, `password` at most 128 characters. No format rule, so accounts created before the register rules can still sign in.
+- **Errors:** `400` if `email` or `password` is missing, empty or too long (`message` is one string), `401` if credentials are invalid, `429` after 5 requests in a minute from the same address (same message as register)
 
 ---
 
@@ -131,7 +132,7 @@ Change the password of the current user.
 { "message": "Password updated successfully" }
 ```
 
-- **Rules:** `current_password` non-empty, `new_password` at least 8 characters (same rule as register). No other fields are allowed.
+- **Rules:** `current_password` non-empty and at most 128 characters, `new_password` 8 to 128 characters (same rule as register). No other fields are allowed.
 - **Errors:** `400` if a field is missing or invalid (`message` is one string), `401` if the token or the current password is invalid
 
 ---
@@ -202,6 +203,123 @@ List the events the current user joined with their account (`POST /events/:id/pa
 
 ---
 
+#### `GET /users/me/activities`
+
+List the currently authenticated user's own activity history (both private and public). Strictly filtered to `user_id = req.user.id` — other members' public activities are never returned. Ordered by `(started_at DESC, id DESC)` with stable keyset cursor pagination.
+
+- **Access:** Authenticated
+- **Response headers:** `Cache-Control: no-store`
+- **Query params (all optional):**
+  - `limit` — integer from `1` to `100` (default `20`)
+  - `cursor` — opaque base64url keyset cursor returned as `meta.next_cursor` by the previous page
+  - `type` — activity type (`run`, `walk`, `cycle`, `hike`, `swim`, `triathlon`, `street_workout`, `fitness_trail`, `climbing`, `volleyball`, `basketball`, `soccer`, `badminton`, `tennis`, `golf`, `other`)
+  - `after` — strict ISO-8601 timestamp; returns activities with `started_at > after`
+  - `before` — strict ISO-8601 timestamp; returns activities with `started_at < before`
+  - `public` — boolean (`true` or `false`); filters by `is_public`
+- **Returns:** `200` — cursor-paginated envelope. Each item has the same activity fields as `GET /activities`. `meta.next_cursor` is `null` when `meta.has_more` is `false`.
+
+```json
+{
+  "data": [
+    {
+      "id": 42,
+      "title": "Morning Run",
+      "type": "run",
+      "user_id": 5,
+      "is_public": false,
+      "started_at": "2026-03-26T08:00:00Z",
+      "created_at": "2026-03-26T08:45:00Z",
+      "updated_at": null,
+      "duration": 42.5,
+      "distance_km": 8.4,
+      "elevation_gain_m": 120,
+      "elevation_loss_m": 115,
+      "waypoint_count": 320,
+      "source": "live",
+      "body": null,
+      "event_id": null
+    }
+  ],
+  "meta": {
+    "limit": 20,
+    "has_more": true,
+    "next_cursor": "eyJzdGFydGVkX2F0IjoiMjAyNi0wMy0yNlQwODowMDowMC4wMDAwMDBaIiwiaWQiOjQyfQ"
+  }
+}
+```
+
+- **Errors:** `401` without a valid token, `400` for any invalid or unknown query parameter (invalid `limit`, malformed `cursor`, unsupported `type`, invalid `after`/`before` timestamp, or non-boolean `public`)
+
+---
+
+#### `GET /users/me/activities/stats`
+
+Compute aggregated personal activity statistics directly in PostgreSQL from the `activities` summary columns (without reading `activity_waypoints`). Strictly scoped to the authenticated user (`user_id = req.user.id`); other users' public activities are never included.
+
+- **Access:** Authenticated (own activities only, private and public)
+- **Response headers:** `Cache-Control: no-store`
+- **Query params (all optional):**
+  - `type` — filter by a single `activity_type` discipline (`run`, `walk`, `cycle`, `hike`, `swim`, `triathlon`, `street_workout`, `fitness_trail`, `climbing`, `volleyball`, `basketball`, `soccer`, `badminton`, `tennis`, `golf`, `other`)
+  - `after` — strict ISO-8601 timestamp lower bound on `started_at` (exclusive: `started_at > after`, aligned with `GET /users/me/activities`)
+  - `before` — strict ISO-8601 timestamp upper bound on `started_at` (exclusive: `started_at < before`, aligned with `GET /users/me/activities`)
+  - `group_by` — set to `type` to return one stats object per discipline in a single request
+- **Returns:** `200`
+
+Default (ungrouped):
+
+```json
+{
+  "activity_count": 2,
+  "gps_activity_count": 1,
+  "total_distance_km": 15.75,
+  "total_duration_minutes": 82.5,
+  "total_elevation_gain_m": 140,
+  "total_elevation_loss_m": 120,
+  "longest_distance_km": 10.25,
+  "longest_duration_minutes": 52.5,
+  "biggest_total_climb_and_descent_m": 260
+}
+```
+
+When no activities match, counts and distance/duration totals are `0`, and elevation totals and personal records (`total_elevation_gain_m`, `total_elevation_loss_m`, `longest_distance_km`, `longest_duration_minutes`, `biggest_total_climb_and_descent_m`) are `null`. `gps_activity_count` counts rows with `waypoint_count >= 2`, and `biggest_total_climb_and_descent_m` is the maximum single-activity total climb and descent (`elevation_gain_m + elevation_loss_m`).
+
+With `group_by=type`:
+
+```json
+{
+  "data": {
+    "cycle": {
+      "activity_count": 2,
+      "gps_activity_count": 1,
+      "total_distance_km": 50.5,
+      "total_duration_minutes": 135,
+      "total_elevation_gain_m": 420,
+      "total_elevation_loss_m": 380,
+      "longest_distance_km": 32.5,
+      "longest_duration_minutes": 90,
+      "biggest_total_climb_and_descent_m": 800
+    },
+    "run": {
+      "activity_count": 2,
+      "gps_activity_count": 1,
+      "total_distance_km": 15.75,
+      "total_duration_minutes": 82.5,
+      "total_elevation_gain_m": 140,
+      "total_elevation_loss_m": 120,
+      "longest_distance_km": 10.25,
+      "longest_duration_minutes": 52.5,
+      "biggest_total_climb_and_descent_m": 260
+    }
+  }
+}
+```
+
+When no activities match with `group_by=type`, returns `{ "data": {} }`.
+
+- **Errors:** `401` without a valid token, `400` for invalid or unknown query parameters
+
+---
+
 #### `GET /users/:id`
 
 Get a public user profile.
@@ -260,7 +378,9 @@ Update the current user's profile.
 { "username": "flavien_v2", "email": "new@epfl.ch" }
 ```
 
+- **Rules:** a changed `username` follows the register rules (3 to 30 characters, letters, digits, `.` and `_`); sending the current username unchanged is always accepted, even if it predates those rules. `username` at most 50 characters in any case, `email` a valid address of at most 254 characters.
 - **Returns:** `200` — updated user object
+- **Errors:** `400` if a field is invalid or a changed username breaks the rules, `409` if the username or email is taken
 
 ---
 
@@ -340,7 +460,11 @@ Create or update the current user's activity preferences. All fields are optiona
 
 #### `DELETE /users/me`
 
-Request account deletion (RGPD right to erasure). Sets `deletion_requested_at` — does not hard-delete immediately.
+Request account deletion (RGPD right to erasure). Sets `deletion_requested_at`. From that moment:
+
+- the account can no longer sign in (`401 This account is scheduled for deletion`, only after a correct password) and its existing tokens stop working;
+- other members no longer see it in `GET /users/{id}` (`404`), followers, following, search, or as a follow target;
+- after a grace period of 30 days (`ACCOUNT_DELETION_GRACE_DAYS`, default 30) a job erases the account for good. It runs at API start and every 24 hours. Credentials, health data, activities, routes, follows, preferences, comments, likes, notifications and uploaded photos are removed. Events and news the member wrote stay with no author. The audit log keeps one `user.delete` entry with the user id and no name or email.
 
 - **Access:** Authenticated (own account only)
 - **Returns:** `200`
@@ -478,8 +602,8 @@ View the audit log of all sensitive actions.
 Get activities visible to the current user (own + public).
 
 - **Access:** Authenticated
-- **RLS:** PostgreSQL automatically filters — returns own rows + rows where `is_public = true`
-- **Query params:** `limit`, `cursor`, `type`, `public`
+- **RLS:** PostgreSQL automatically filters — returns own rows + rows where `is_public = true`. For strictly personal activity history with cursor pagination and date filters, use `GET /users/me/activities`.
+- **Query params:** `limit`, `offset`, `type`, `public`
 - **Returns:** `200`
 
 ```json
@@ -625,6 +749,51 @@ Get the GPS route of an activity.
 
 - **Access:** Authenticated (owner, or public activity)
 - **Returns:** `200` — ordered array of waypoints
+
+---
+
+#### `DELETE /activities/:id/waypoints`
+
+Erase all GPS waypoints for an owned activity while preserving the activity summary (`started_at`, `duration`, `distance_km`, `elevation_gain_m`, `elevation_loss_m`, `title`, `type`) and resetting `waypoint_count` to `0` (supports GDPR Article 5 data minimization).
+
+- **Access:** Authenticated (owner only, enforced by RLS)
+- **Returns:** `200`
+
+```json
+{
+  "message": "Activity waypoints deleted",
+  "activity_id": 12,
+  "deleted": 320,
+  "waypoint_count": 0
+}
+```
+
+- **Errors:** `401` without a valid token, `403` if not owner, `404` if activity not found or not accessible
+- **Notes:** Idempotent when the activity already has `0` waypoints (`deleted: 0`). Once erased, the activity no longer appears in `GET /activities/heatmap` and exports with `waypoints: []` in `GET /activities/export`. Any `fit_fingerprint` on the activity summary is kept so re-importing the same folder does not recreate the activity unless the activity itself is deleted (`DELETE /activities/:id`).
+
+---
+
+### Routes
+
+#### `POST /routes/generate`
+
+Generate up to three running loops around Lausanne for a distance and a difficulty.
+
+- **Access:** Authenticated
+- **Body:** _`start` is optional; without it the loops start inside EPFL_
+
+```json
+{
+  "distance_km": 5,
+  "difficulty": "moderate",
+  "start": { "latitude": 46.5191, "longitude": 6.5668 }
+}
+```
+
+- **Validation:** `distance_km` 1 to 12; `difficulty` is `easy`, `moderate` or `hard`
+- **Returns:** `200` — `{ "data": [ ...routes ] }`. Each route has `id`, `length_km`, `gain_m`, `loss_m`, `mean_difficulty`, `max_grade_pct`, `overlap_pct`, `busy_road_pct`, `path` (list of `[latitude, longitude]`) and `difficulty` (one value per step of `path`, from 0 to 1). The list is empty when the start is outside the covered area.
+- **Errors:** `400` invalid body, `503` planner busy or unavailable (retry shortly)
+- **Privacy:** the start location is used for this request only and is not stored or logged
 
 ---
 
@@ -1331,6 +1500,7 @@ Delete a location. Will fail if the location is currently referenced by an event
 - JWT expiry: `7d` (configurable via `JWT_SECRET` env variable)
 - Role changes are logged to `audit_log` automatically
 - The `audit_log` table is inaccessible to the `api_role` — only admins can read it via `/admin/audit`
+- Audit log entries are kept 12 months, also after the account is deleted: once at startup and then every 24 hours the API runs `purge_expired_audit_log()` (`migrations/007_purge_expired_audit_log.sql`), which deletes older entries. Only `audit_writer` may run it, and no role may `DELETE` from `audit_log` directly
 
 ---
 
@@ -1341,6 +1511,7 @@ Delete a location. Will fail if the location is currently referenced by an event
 | `v1.0`  | 2026-03-26 | Initial release — auth, activities, events, news                            |
 | `v1.1`  | 2026-03-31 | Added social features: likes, comments, follows, notifications              |
 | `v1.2`  | 2026-04-01 | Added admin endpoints, photo uploads, query parameters, pagination envelope |
+| `v1.3`  | 2026-12-10 | Added `POST /routes/generate` (route planner service)                       |
 
 ## Personal heatmap
 
@@ -1354,7 +1525,7 @@ and 503 an unavailable/busy renderer. Responses are `Cache-Control: no-store`.
 The internal renderer is configured through `HEATMAP_URL`; see `api_v1/README.md` deployment
 instructions. No user data or heatmap results are persisted by rendering.
 
-## FIT import and owned-data export
+## FIT import, deduplication and GPS data retention
 
 - `POST /activities/import-fit`: Bearer JWT plus multipart field `file`, exactly
   one `.fit` file, nonempty and at most 10 MiB. Creates one private activity
@@ -1362,11 +1533,33 @@ instructions. No user data or heatmap results are persisted by rendering.
   `started_at` from the earliest waypoint's `recorded_at`, plus precomputed
   `waypoint_count`, `duration`, `distance_km`, and elevation metrics when
   `altitude_m` is present) and up to 100,000 ordered GPS waypoints atomically.
-  Returns the activity with status 201. The JWT determines ownership; client
+  Returns the activity with status `201`. The JWT determines ownership; client
   owner fields are rejected. Original FIT bytes, filenames and health/sensor
-  fields are not retained. Invalid/unsupported GPS data returns 422, oversized
-  input returns 413 and a decoder outage returns 503. Importing the same file
-  again creates another activity; there is no automatic retry.
+  fields are not retained. Invalid/unsupported GPS data returns `422`, oversized
+  input returns `413` and a decoder outage returns `503`.
+- **Per-user FIT deduplication:** On import, the API computes a SHA-256 hex
+  digest (`fit_fingerprint`, `VARCHAR(64)`) of the uploaded `.fit` file buffer
+  and stores it on `activities` with a partial unique index
+  `UNIQUE (user_id, fit_fingerprint) WHERE fit_fingerprint IS NOT NULL`.
+  - Uploading the same `.fit` file again for the same user returns HTTP `409
+    Conflict` without creating a second activity or inserting duplicate
+    waypoints:
+
+    ```json
+    {
+      "statusCode": 409,
+      "error": "Conflict",
+      "message": "FIT file has already been imported",
+      "activity_id": 12
+    }
+    ```
+
+  - Deduplication is scoped per `user_id`: two different users uploading
+    identical `.fit` files do not conflict with each other.
+  - Manual and live activities leave `fit_fingerprint` as `NULL` and are not
+    constrained by the partial unique index.
+  - Deleting an imported activity (`DELETE /activities/:id`) frees its
+    `fit_fingerprint` so the user can re-import that file if desired.
 - `GET /activities/export`: Bearer JWT, all owned activities ordered by
   `started_at DESC, id DESC` (including `started_at`, `duration`, `distance_km`,
   `elevation_gain_m`, `elevation_loss_m`, `waypoint_count`, and `source`) with
@@ -1374,9 +1567,34 @@ instructions. No user data or heatmap results are persisted by rendering.
   timezone, `sequence_order`). Includes private routes, excludes everyone else's
   public activities, and does not silently truncate the export. Responses are
   `Cache-Control: no-store`.
+- **GPS data retention and erasure options (GDPR Article 5):**
+  - **Erase precise GPS track, keep summary (`DELETE /activities/:id/waypoints`):**
+    Owner-only (enforced by RLS). Hard-deletes all rows in `activity_waypoints`
+    for the activity and sets `waypoint_count = 0`, while preserving summary
+    metrics (`started_at`, `duration`, `distance_km`, `elevation_gain_m`,
+    `elevation_loss_m`). The activity is immediately excluded from
+    `GET /activities/heatmap` and exports with `waypoints: []`. The activity's
+    `fit_fingerprint` is retained so re-importing the same folder does not
+    silently re-upload the erased GPS track.
+  - **Erase entire activity (`DELETE /activities/:id`):** Hard-deletes the
+    activity and cascades to all `activity_waypoints` and `activity_photos`.
+  - **Account erasure (`DELETE /users/me` / `DELETE /admin/users/:id`):**
+    Registers account deletion; hard-deleting the user cascades to `activities`
+    and `activity_waypoints`.
+  - **Data minimization on import:** Raw `.fit` bytes, original filenames, and
+    non-GPS health/sensor streams are discarded immediately after decoding; only
+    GPS coordinates, timestamps, optional altitude, summary metrics, and the
+    one-way SHA-256 `fit_fingerprint` are stored.
+  - **Scope note:** Unlike `health_data` (which carries a per-record
+    `retain_until` date), automatic scheduled GPS purge jobs and start/end
+    home-zone privacy masking on public routes are not enabled yet and are
+    tracked as separate follow-up work.
 
 The internal decoder is `POST /fit/parse` on `HEATMAP_URL`. Keep it private,
 behind the authenticated API; raw FIT files are processed temporarily and
 removed. Deleting an activity cascades to its imported waypoints through the
-existing foreign key. Run `migrations/003_activity_started_at_and_summary_metrics.sql`
-on existing databases to backfill `started_at` and `waypoint_count`.
+existing foreign key. On existing databases, run
+`migrations/003_activity_started_at_and_summary_metrics.sql` to backfill
+`started_at` and `waypoint_count`, and
+`migrations/004_activity_fit_fingerprint.sql` to add `fit_fingerprint` and its
+per-user partial unique index.
