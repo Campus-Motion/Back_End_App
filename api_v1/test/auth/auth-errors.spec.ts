@@ -72,6 +72,16 @@ describe('auth validation errors', () => {
       { new_password: 'newPassword2' },
       'current_password should not be empty',
     ],
+    [
+      '/auth/register',
+      { username: 'jean d', email: 'alice@epfl.ch', password: 'longenough' },
+      'username must be 3 to 30 characters',
+    ],
+    [
+      '/auth/password',
+      { current_password: 'old', new_password: 'p'.repeat(129) },
+      'new_password must be shorter than or equal to 128 characters',
+    ],
   ])(
     '%s sends one string message with the reason',
     async (path, body, reason) => {
@@ -124,5 +134,18 @@ describe('auth validation errors', () => {
         (c) => (c[1] as { new_password: string }).new_password.length >= 8,
       ),
     ).toBe(true);
+  });
+
+  it('rejects an oversized login password before the service hashes it', async () => {
+    authService.login.mockClear();
+    const res = await request(server)
+      .post('/auth/login')
+      .send({ email: 'alice@epfl.ch', password: 'p'.repeat(129) })
+      .expect(400);
+    expect((res.body as ErrorBody).message).toContain(
+      'password must be shorter than or equal to 128 characters',
+    );
+    // AuthService.login is where Argon2 runs; it is never called.
+    expect(authService.login).not.toHaveBeenCalled();
   });
 });
