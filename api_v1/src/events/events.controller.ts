@@ -27,7 +27,10 @@ import { FileInterceptor } from '@nestjs/platform-express/multer/interceptors/fi
 import { photoUploadConfig } from '../common/multer/multer.config';
 import { JoinAsGuestDto } from './dto/join-as-guest.dto';
 import { Throttle } from '@nestjs/throttler';
-import { PUBLIC_READ_THROTTLE } from '../common/throttler.config';
+import {
+  GUEST_WRITE_THROTTLE,
+  PUBLIC_READ_THROTTLE,
+} from '../common/throttler.config';
 
 // Shorthand helper for role metadata
 const Roles = (...roles: string[]) => SetMetadata('roles', roles);
@@ -101,7 +104,7 @@ export class EventsController {
   // ── POST /events/:id/guest_participants ──────────────── Public ─────────────
 
   @Post(':id/guest_participants')
-  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Throttle(GUEST_WRITE_THROTTLE)
   @HttpCode(HttpStatus.CREATED)
   addGuestParticipant(
     @Param('id', ParseIntPipe) id: number,
@@ -112,7 +115,7 @@ export class EventsController {
 
   // DELETE /events/:id/guest_participants?token=... ──────────────── Public (with token) ─────────────
   @Delete(':id/guest_participants')
-  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Throttle(GUEST_WRITE_THROTTLE)
   @HttpCode(HttpStatus.OK)
   removeGuestParticipant(
     @Param('id', ParseIntPipe) id: number,

@@ -26,6 +26,21 @@ Authorization: Bearer <access_token>
 
 ---
 
+## Rate limiting
+
+Requests are counted per client IP address over a sliding minute. Over the limit, the API answers `429` with `message: "Too many requests. Wait a minute and try again."` and a `Retry-After` header in seconds.
+
+| Routes | Limit per minute |
+| --- | --- |
+| `POST /auth/register`, `POST /auth/login`, `PUT /auth/password` | 5 |
+| `POST` and `DELETE /events/:id/guest_participants` | 5 |
+| `GET /events`, `GET /events/:id`, `GET /news`, `GET /news/:id` | 60 |
+| Every other route | 300 |
+
+Students on one campus network can share an address, so they also share these counts. Limits live in `api_v1/src/common/throttler.config.ts`. For the E2E suite, a server started with `DISABLE_THROTTLE=true` skips them unless `NODE_ENV=production`.
+
+---
+
 ## Query Parameters
 
 All list endpoints support the following optional query parameters for pagination and filtering.  
@@ -133,7 +148,7 @@ Change the password of the current user.
 ```
 
 - **Rules:** `current_password` non-empty and at most 128 characters, `new_password` 8 to 128 characters (same rule as register). No other fields are allowed.
-- **Errors:** `400` if a field is missing or invalid (`message` is one string), `401` if the token or the current password is invalid
+- **Errors:** `400` if a field is missing or invalid (`message` is one string), `401` if the token or the current password is invalid, `429` after 5 requests in a minute from the same address (same message as register)
 
 ---
 

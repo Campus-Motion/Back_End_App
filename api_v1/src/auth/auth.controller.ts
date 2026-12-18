@@ -51,6 +51,7 @@ export class AuthController {
 
   // PUT /auth/password
   @Put('password')
+  @Throttle(AUTH_THROTTLE)
   @UseGuards(JwtGuard)
   @HttpCode(HttpStatus.OK)
   changePassword(@Req() req: any, @Body() dto: ChangePasswordDto) {
