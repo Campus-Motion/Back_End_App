@@ -72,6 +72,60 @@ describe('RegisterDto', () => {
     expect(messages.some((m) => m.startsWith(field))).toBe(true);
   });
 
+  // Sent by the app since mobile-app-flutter#159 (version '1.0').
+  const withTerms = {
+    ...validRegister,
+    terms_version: '1.0',
+    terms_accepted_at: '2026-12-21T10:15:00.000Z',
+  };
+
+  it('accepts the Terms fields', async () => {
+    await expect(validate(RegisterDto, withTerms)).resolves.toEqual(withTerms);
+    await expect(
+      validate(RegisterDto, {
+        ...validRegister,
+        terms_version: 'v'.repeat(20),
+      }),
+    ).resolves.toBeDefined();
+    // Dart's toIso8601String() can carry microseconds.
+    await expect(
+      validate(RegisterDto, {
+        ...withTerms,
+        terms_accepted_at: '2026-12-21T10:15:00.123456Z',
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it.each([
+    [
+      'a 21-character terms_version',
+      { ...withTerms, terms_version: 'v'.repeat(21) },
+      tooLong('terms_version', 20),
+    ],
+    [
+      'an empty terms_version',
+      { ...withTerms, terms_version: '' },
+      'terms_version should not be empty',
+    ],
+    [
+      'a terms_version of only spaces',
+      { ...withTerms, terms_version: '   ' },
+      'terms_version should not be empty',
+    ],
+    [
+      'an impossible calendar date',
+      { ...withTerms, terms_accepted_at: '2026-02-31' },
+      'terms_accepted_at must be a valid ISO 8601 date string',
+    ],
+    [
+      'a terms_accepted_at that is not a date',
+      { ...withTerms, terms_accepted_at: 'yesterday' },
+      'terms_accepted_at must be a valid ISO 8601 date string',
+    ],
+  ])('rejects %s', async (_case, body, message) => {
+    expect(await rejectionMessages(RegisterDto, body)).toContain(message);
+  });
+
   it('accepts an 8-character password', async () => {
     await expect(
       validate(RegisterDto, { ...validRegister, password: '12345678' }),

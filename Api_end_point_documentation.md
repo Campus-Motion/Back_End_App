@@ -90,7 +90,9 @@ Create a new user account.
 {
   "username": "flavien",
   "email": "flavien@epfl.ch",
-  "password": "securepassword123"
+  "password": "securepassword123",
+  "terms_version": "1.0",
+  "terms_accepted_at": "2026-12-21T10:15:00.000Z"
 }
 ```
 
@@ -100,7 +102,7 @@ Create a new user account.
 { "message": "User registered successfully", "userId": 5 }
 ```
 
-- **Rules:** `username` 3 to 30 characters, only letters, digits, `.` and `_`; `email` a valid address of at most 254 characters; `password` 8 to 128 characters. No other fields are allowed.
+- **Rules:** `username` 3 to 30 characters, only letters, digits, `.` and `_`; `email` a valid address of at most 254 characters; `password` 8 to 128 characters. Optional: `terms_version`, the Terms of Service version accepted (not blank, at most 20 characters), and `terms_accepted_at`, an ISO 8601 date. The server stores `terms_version` and its own current time as the acceptance time; `terms_accepted_at` is checked but not stored. No other fields are allowed.
 - **Errors:** `400` if a field is missing or invalid (`message` is one string naming each problem, e.g. `"email must be an email. password must be at least 8 characters"`; this holds for all `/auth` routes, other endpoints return an array), `409` if the email or username is already in use, `429` after 5 requests in a minute from the same address (`message`: `"Too many requests. Wait a minute and try again."`)
 
 ---
@@ -185,9 +187,13 @@ Get the currently authenticated user's profile.
   "role": "user",
   "created_at": "2026-03-26T10:00:00Z",
   "updated_at": "2026-03-26T10:00:00Z",
-  "last_login_at": "2026-03-26T10:00:00Z"
+  "last_login_at": "2026-03-26T10:00:00Z",
+  "terms_version": "1.0",
+  "terms_accepted_at": "2026-03-26T10:00:00Z"
 }
 ```
+
+`terms_version` and `terms_accepted_at` are `null` for accounts created before Terms acceptance was recorded.
 
 ---
 

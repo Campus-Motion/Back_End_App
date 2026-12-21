@@ -74,7 +74,8 @@ export class UsersService {
 
   async getMe(userId: number) {
     const [user] = await this.apiDb`
-      SELECT id, username, email, photo_url, section, role, created_at, updated_at, last_login_at
+      SELECT id, username, email, photo_url, section, role, created_at, updated_at, last_login_at,
+        terms_version, terms_accepted_at
       FROM users
       WHERE id = ${userId}
     `;
