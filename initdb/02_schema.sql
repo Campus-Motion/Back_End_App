@@ -48,7 +48,7 @@ CREATE TYPE audit_action AS ENUM (
   'health.create',
   'health.update',
   'health.delete_requested',
-  'health.deleted'
+  'health.deleted',
   'user.update_xp'
 );
 CREATE TYPE event_format AS ENUM ( 

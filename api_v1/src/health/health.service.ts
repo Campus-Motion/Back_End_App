@@ -232,8 +232,8 @@ export class HealthService {
       await tx`SELECT set_config('app.current_user_id', ${String(user.id)}, true)`;
 
       const rows = await tx`
-      DELETE FROM healthdata
-      WHERE userid = ${user.id}
+      DELETE FROM health_data
+      WHERE user_id = ${user.id}
       RETURNING id
     `;
 
