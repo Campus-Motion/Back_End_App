@@ -107,8 +107,9 @@ export class AuthService {
     const hash = await argon2.hash(password, ARGON2_OPTIONS);
 
     // 4. Insert into users
-    // The acceptance time is the server's, not the client's.
-    const terms = termsVersion ?? null;
+    // The acceptance time is the server's, not the client's. A blank version
+    // counts as none, so a time is never stored without a version.
+    const terms = termsVersion?.trim() || null;
     const [user] = await this.sql`
       INSERT INTO users (username, email, terms_version, terms_accepted_at)
       VALUES (

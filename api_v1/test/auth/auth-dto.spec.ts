@@ -79,12 +79,19 @@ describe('RegisterDto', () => {
     terms_accepted_at: '2026-12-21T10:15:00.000Z',
   };
 
-  it('accepts the Terms fields, and a body without them', async () => {
+  it('accepts the Terms fields', async () => {
     await expect(validate(RegisterDto, withTerms)).resolves.toEqual(withTerms);
     await expect(
       validate(RegisterDto, {
         ...validRegister,
         terms_version: 'v'.repeat(20),
+      }),
+    ).resolves.toBeDefined();
+    // Dart's toIso8601String() can carry microseconds.
+    await expect(
+      validate(RegisterDto, {
+        ...withTerms,
+        terms_accepted_at: '2026-12-21T10:15:00.123456Z',
       }),
     ).resolves.toBeDefined();
   });
@@ -94,6 +101,21 @@ describe('RegisterDto', () => {
       'a 21-character terms_version',
       { ...withTerms, terms_version: 'v'.repeat(21) },
       tooLong('terms_version', 20),
+    ],
+    [
+      'an empty terms_version',
+      { ...withTerms, terms_version: '' },
+      'terms_version should not be empty',
+    ],
+    [
+      'a terms_version of only spaces',
+      { ...withTerms, terms_version: '   ' },
+      'terms_version should not be empty',
+    ],
+    [
+      'an impossible calendar date',
+      { ...withTerms, terms_accepted_at: '2026-02-31' },
+      'terms_accepted_at must be a valid ISO 8601 date string',
     ],
     [
       'a terms_accepted_at that is not a date',

@@ -49,10 +49,13 @@ describe('AuthService.register Terms of Service', () => {
     expect(audit()).toEqual({ username: 'alice', terms_version: '1.0' });
   });
 
-  it('leaves both columns null without a version', async () => {
-    await service.register('alice', 'alice@epfl.ch', 'longenough');
+  it.each([undefined, '', '   '])(
+    'leaves both columns null for the version %p',
+    async (version) => {
+      await service.register('alice', 'alice@epfl.ch', 'longenough', version);
 
-    expect(insert().values).toEqual(['alice', 'alice@epfl.ch', null, null]);
-    expect(audit()).toEqual({ username: 'alice', terms_version: null });
-  });
+      expect(insert().values).toEqual(['alice', 'alice@epfl.ch', null, null]);
+      expect(audit()).toEqual({ username: 'alice', terms_version: null });
+    },
+  );
 });

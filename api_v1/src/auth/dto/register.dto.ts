@@ -41,11 +41,12 @@ export class RegisterDto {
   // build sends them.
   @IsOptional()
   @IsString()
+  @Matches(/\S/, { message: 'terms_version should not be empty' })
   @MaxLength(TERMS_VERSION_MAX_LENGTH)
   terms_version?: string;
 
   // Validated but not stored: the server records its own time.
   @IsOptional()
-  @IsISO8601()
+  @IsISO8601({ strict: true })
   terms_accepted_at?: string;
 }
