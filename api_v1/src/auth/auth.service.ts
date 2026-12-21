@@ -87,6 +87,7 @@ export class AuthService {
     username: string,
     email: string,
     password: string,
+    termsVersion?: string,
     ctx?: AuditContext,
   ) {
     // 1. Check if email already exists
@@ -106,9 +107,16 @@ export class AuthService {
     const hash = await argon2.hash(password, ARGON2_OPTIONS);
 
     // 4. Insert into users
+    // The acceptance time is the server's, not the client's.
+    const terms = termsVersion ?? null;
     const [user] = await this.sql`
-      INSERT INTO users (username, email)
-      VALUES (${username}, ${email})
+      INSERT INTO users (username, email, terms_version, terms_accepted_at)
+      VALUES (
+        ${username},
+        ${email},
+        ${terms},
+        CASE WHEN ${terms}::varchar IS NULL THEN NULL ELSE NOW() END
+      )
       RETURNING id, username, email
     `;
 
@@ -125,7 +133,8 @@ export class AuthService {
       targetTable: 'users',
       targetId: user.id,
       outcome: 'success',
-      newValue: { username: user.username }, // email intentionally omitted — PII
+      // email intentionally omitted — PII
+      newValue: { username: user.username, terms_version: terms },
       ctx,
     });
 

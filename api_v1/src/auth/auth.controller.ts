@@ -28,12 +28,18 @@ export class AuthController {
   @Post('register')
   @Throttle(AUTH_THROTTLE)
   register(@Body() dto: RegisterDto, @Req() req: any) {
-    return this.authService.register(dto.username, dto.email, dto.password, {
-      ip: req.ip,
-      userAgent: req.headers['user-agent'],
-      endpoint: '/auth/register',
-      httpMethod: 'POST',
-    });
+    return this.authService.register(
+      dto.username,
+      dto.email,
+      dto.password,
+      dto.terms_version,
+      {
+        ip: req.ip,
+        userAgent: req.headers['user-agent'],
+        endpoint: '/auth/register',
+        httpMethod: 'POST',
+      },
+    );
   }
 
   // POST /auth/login

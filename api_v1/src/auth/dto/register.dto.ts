@@ -1,5 +1,7 @@
 import {
   IsEmail,
+  IsISO8601,
+  IsOptional,
   IsString,
   Matches,
   MaxLength,
@@ -11,6 +13,7 @@ export const PASSWORD_MAX_LENGTH = 128;
 export const EMAIL_MAX_LENGTH = 254;
 export const USERNAME_MIN_LENGTH = 3;
 export const USERNAME_MAX_LENGTH = 30;
+export const TERMS_VERSION_MAX_LENGTH = 20;
 // Length and characters in one pattern, so a bad username gets one message.
 export const USERNAME_PATTERN = new RegExp(
   `^[A-Za-z0-9._]{${USERNAME_MIN_LENGTH},${USERNAME_MAX_LENGTH}}$`,
@@ -32,4 +35,17 @@ export class RegisterDto {
   })
   @MaxLength(PASSWORD_MAX_LENGTH)
   password!: string;
+
+  // Terms of Service accepted at sign-up. Optional so that app builds that
+  // do not send them keep working; make them required once every released
+  // build sends them.
+  @IsOptional()
+  @IsString()
+  @MaxLength(TERMS_VERSION_MAX_LENGTH)
+  terms_version?: string;
+
+  // Validated but not stored: the server records its own time.
+  @IsOptional()
+  @IsISO8601()
+  terms_accepted_at?: string;
 }

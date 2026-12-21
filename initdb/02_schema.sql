@@ -94,7 +94,10 @@ CREATE TABLE users (
     created_at    TIMESTAMP  NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMP,
     last_login_at TIMESTAMP,
-    deletion_requested_at TIMESTAMP
+    deletion_requested_at TIMESTAMP,
+    -- Terms of Service accepted at sign-up; NULL for older accounts.
+    terms_version     VARCHAR(20),
+    terms_accepted_at TIMESTAMPTZ
 );
 
 -- 3. user_secret

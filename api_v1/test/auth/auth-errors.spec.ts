@@ -95,6 +95,27 @@ describe('auth validation errors', () => {
     },
   );
 
+  it('passes the Terms version to the service and ignores the client time', async () => {
+    authService.register.mockClear();
+    await request(server)
+      .post('/auth/register')
+      .send({
+        username: 'alice',
+        email: 'alice@epfl.ch',
+        password: 'longenough',
+        terms_version: '1.0',
+        terms_accepted_at: '2026-12-21T10:15:00.000Z',
+      })
+      .expect(201);
+    expect(authService.register).toHaveBeenCalledWith(
+      'alice',
+      'alice@epfl.ch',
+      'longenough',
+      '1.0',
+      expect.objectContaining({ endpoint: '/auth/register' }),
+    );
+  });
+
   it('joins several problems into one message', async () => {
     const res = await request(server)
       .post('/auth/register')
