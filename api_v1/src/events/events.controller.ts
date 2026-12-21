@@ -27,6 +27,10 @@ import { FileInterceptor } from '@nestjs/platform-express/multer/interceptors/fi
 import { photoUploadConfig } from '../common/multer/multer.config';
 import { JoinAsGuestDto } from './dto/join-as-guest.dto';
 import { Throttle } from '@nestjs/throttler';
+import {
+  GUEST_WRITE_THROTTLE,
+  PUBLIC_READ_THROTTLE,
+} from '../common/throttler.config';
 
 // Shorthand helper for role metadata
 const Roles = (...roles: string[]) => SetMetadata('roles', roles);
@@ -37,14 +41,14 @@ export class EventsController {
 
   // ── GET /events ─────────────────────────────────── Public ──────────────────
   @Get()
-  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Throttle(PUBLIC_READ_THROTTLE)
   findAll(@Query() query: QueryEventDto) {
     return this.eventsService.findAll(query);
   }
 
   // ── GET /events/:id ─────────────────────────────── Public ──────────────────
   @Get(':id')
-  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Throttle(PUBLIC_READ_THROTTLE)
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.eventsService.findOne(id);
   }
@@ -79,8 +83,9 @@ export class EventsController {
   }
 
   // ── GET /events/:id/participants ──────────────────── Public ─────────────────
+  // No override: the feed and the app load one list per event shown, so it
+  // keeps the default limit.
   @Get(':id/participants')
-  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   findParticipants(
     @Param('id', ParseIntPipe) id: number,
     @Query() query: QueryParticipantsDto,
@@ -99,7 +104,7 @@ export class EventsController {
   // ── POST /events/:id/guest_participants ──────────────── Public ─────────────
 
   @Post(':id/guest_participants')
-  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Throttle(GUEST_WRITE_THROTTLE)
   @HttpCode(HttpStatus.CREATED)
   addGuestParticipant(
     @Param('id', ParseIntPipe) id: number,
@@ -110,7 +115,7 @@ export class EventsController {
 
   // DELETE /events/:id/guest_participants?token=... ──────────────── Public (with token) ─────────────
   @Delete(':id/guest_participants')
-  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Throttle(GUEST_WRITE_THROTTLE)
   @HttpCode(HttpStatus.OK)
   removeGuestParticipant(
     @Param('id', ParseIntPipe) id: number,

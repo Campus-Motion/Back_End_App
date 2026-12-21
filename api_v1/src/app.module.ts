@@ -7,7 +7,9 @@ import { EventsModule } from './events/events.module';
 import { NewsModule } from './news/news.module';
 import { UsersModule } from './users/users.module';
 import { AdminModule } from './admin/admin.module';
-import { APP_FILTER } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { throttlerOptions } from './common/throttler.config';
 import { ForbiddenExceptionFilter } from './common/filters/forbidden_exception.filter';
 import { AuditRetentionService } from './common/audit-retention.service';
 import { LocationModule } from './location/location.module';
@@ -33,8 +35,11 @@ import { RoutesModule } from './routes/routes.module';
     RoutesModule,
     AdminModule,
     ConfigModule.forRoot({ isGlobal: true }),
+    ThrottlerModule.forRoot(throttlerOptions),
   ],
   providers: [
+    // Applies the default limit everywhere and every @Throttle override.
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
     {
       provide: APP_FILTER,
       useClass: ForbiddenExceptionFilter,
