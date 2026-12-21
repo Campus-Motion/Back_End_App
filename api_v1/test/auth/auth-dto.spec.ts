@@ -244,6 +244,14 @@ describe('email normalisation', () => {
     expect(messages).toContain('email should not be empty');
   });
 
+  it.each([
+    ['only spaces', '   '],
+    ['a number', 123],
+  ])('rejects %s as a new email on update', async (_case, value) => {
+    const messages = await rejectionMessages(UpdateUserDto, { email: value });
+    expect(messages).toContain('email must be an email');
+  });
+
   it('checks the 254-character limit after trimming', async () => {
     await expect(
       validate(RegisterDto, { ...validRegister, email: ` ${email(254)} ` }),

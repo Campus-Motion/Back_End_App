@@ -19,10 +19,13 @@ export const USERNAME_PATTERN = new RegExp(
 export const USERNAME_RULE_MESSAGE = `username must be ${USERNAME_MIN_LENGTH} to ${USERNAME_MAX_LENGTH} characters and use only letters, digits, '.' and '_'`;
 
 // Emails are compared without case or surrounding spaces: `Alice@epfl.ch `
-// and `alice@epfl.ch` are the same account. Runs before validation.
+// and `alice@epfl.ch` are the same account.
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
+// normalizeEmail as a DTO decorator. Runs before validation.
 export const NormalizeEmail = () =>
   Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim().toLowerCase() : value,
+    typeof value === 'string' ? normalizeEmail(value) : value,
   );
 
 export class RegisterDto {

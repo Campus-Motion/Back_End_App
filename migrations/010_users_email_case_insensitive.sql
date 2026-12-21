@@ -3,11 +3,19 @@
 -- their capitals and are matched through lower(email), which this index also
 -- serves.
 --
--- Run this check first. If it returns rows, the owners decide which account
--- to keep before the index can be created; CREATE UNIQUE INDEX fails while
--- duplicates remain, and changes nothing.
+-- Run these two checks first.
 --
---   SELECT lower(email), count(*) FROM users GROUP BY 1 HAVING count(*) > 1;
+-- 1. Accounts that share an email once case and spaces are ignored. If any,
+--    the owners decide which one to keep. CREATE UNIQUE INDEX fails while
+--    duplicates that differ only by case remain, and changes nothing.
+--
+--   SELECT lower(btrim(email)), count(*) FROM users GROUP BY 1 HAVING count(*) > 1;
+--
+-- 2. Emails stored with surrounding spaces. Sign-in trims what is typed, so
+--    these accounts could no longer sign in. Once check 1 is clean, trim them:
+--    UPDATE users SET email = btrim(email) WHERE email <> btrim(email);
+--
+--   SELECT id, email FROM users WHERE email <> btrim(email);
 --
 -- Safe to run more than once.
 
