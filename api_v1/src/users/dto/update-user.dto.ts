@@ -1,5 +1,5 @@
 import { IsEmail, IsOptional, IsString, MaxLength } from 'class-validator';
-import { EMAIL_MAX_LENGTH } from '../../auth/dto/register.dto';
+import { EMAIL_MAX_LENGTH, NormalizeEmail } from '../../auth/dto/register.dto';
 
 export class UpdateUserDto {
   // Hard cap only. The username rules apply in UsersService.updateMe when the
@@ -10,6 +10,7 @@ export class UpdateUserDto {
   username?: string;
 
   @IsOptional()
+  @NormalizeEmail()
   @IsEmail()
   @MaxLength(EMAIL_MAX_LENGTH)
   email?: string;

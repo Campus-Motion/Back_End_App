@@ -155,7 +155,7 @@ export class UsersService {
 
     if (dto.email) {
       const [conflict] = await this.apiDb`
-        SELECT id FROM users WHERE email = ${dto.email} AND id <> ${userId}
+        SELECT id FROM users WHERE lower(email) = ${dto.email} AND id <> ${userId}
       `;
       if (conflict) throw new ConflictException('Email already in use');
     }

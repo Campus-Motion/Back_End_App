@@ -91,7 +91,7 @@ export class AuthService {
   ) {
     // 1. Check if email already exists
     const [existing] = await this.sql`
-      SELECT id FROM users WHERE email = ${email}
+      SELECT id FROM users WHERE lower(email) = ${email}
     `;
     if (existing) throw new ConflictException('Email already in use');
 
@@ -137,7 +137,7 @@ export class AuthService {
   async login(email: string, password: string, ctx?: AuditContext) {
     // 1. Find user
     const [user] = await this.sql`
-      SELECT id, username, role, deletion_requested_at FROM users WHERE email = ${email}
+      SELECT id, username, role, deletion_requested_at FROM users WHERE lower(email) = ${email}
     `;
 
     if (!user) {

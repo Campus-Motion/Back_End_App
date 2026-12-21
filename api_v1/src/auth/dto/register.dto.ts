@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   IsEmail,
   IsString,
@@ -17,11 +18,19 @@ export const USERNAME_PATTERN = new RegExp(
 );
 export const USERNAME_RULE_MESSAGE = `username must be ${USERNAME_MIN_LENGTH} to ${USERNAME_MAX_LENGTH} characters and use only letters, digits, '.' and '_'`;
 
+// Emails are compared without case or surrounding spaces: `Alice@epfl.ch `
+// and `alice@epfl.ch` are the same account. Runs before validation.
+export const NormalizeEmail = () =>
+  Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  );
+
 export class RegisterDto {
   @IsString()
   @Matches(USERNAME_PATTERN, { message: USERNAME_RULE_MESSAGE })
   username!: string;
 
+  @NormalizeEmail()
   @IsEmail()
   @MaxLength(EMAIL_MAX_LENGTH)
   email!: string;
