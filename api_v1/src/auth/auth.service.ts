@@ -7,6 +7,8 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
 import postgres from 'postgres';
+import { takenUserField } from '../common/taken-user-field';
+import { normalizeEmail } from './dto/register.dto';
 
 const ARGON2_OPTIONS: argon2.Options & { raw?: false } = {
   type: argon2.argon2id,
@@ -85,13 +87,16 @@ export class AuthService {
 
   async register(
     username: string,
-    email: string,
+    rawEmail: string,
     password: string,
     ctx?: AuditContext,
   ) {
+    // The DTO already does this; the lookup below only matches lowercase.
+    const email = normalizeEmail(rawEmail);
+
     // 1. Check if email already exists
     const [existing] = await this.sql`
-      SELECT id FROM users WHERE email = ${email}
+      SELECT id FROM users WHERE lower(email) = ${email}
     `;
     if (existing) throw new ConflictException('Email already in use');
 
@@ -110,7 +115,15 @@ export class AuthService {
       INSERT INTO users (username, email)
       VALUES (${username}, ${email})
       RETURNING id, username, email
-    `;
+    `.catch((err: unknown) => {
+      // Taken by another request since the checks above.
+      const taken = takenUserField(err);
+      if (taken === 'email')
+        throw new ConflictException('Email already in use');
+      if (taken === 'username')
+        throw new ConflictException('Username already in use');
+      throw err;
+    });
 
     // 5. Insert the hash into user_secret
     await this.sql`
@@ -134,10 +147,12 @@ export class AuthService {
 
   // ─── LOGIN ────────────────────────────────────────────────────────────────
 
-  async login(email: string, password: string, ctx?: AuditContext) {
+  async login(rawEmail: string, password: string, ctx?: AuditContext) {
+    const email = normalizeEmail(rawEmail);
+
     // 1. Find user
     const [user] = await this.sql`
-      SELECT id, username, role, deletion_requested_at FROM users WHERE email = ${email}
+      SELECT id, username, role, deletion_requested_at FROM users WHERE lower(email) = ${email}
     `;
 
     if (!user) {

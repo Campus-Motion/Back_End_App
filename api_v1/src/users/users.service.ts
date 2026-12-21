@@ -12,7 +12,9 @@ import { AuditContext } from '../auth/auth.service';
 import {
   USERNAME_PATTERN,
   USERNAME_RULE_MESSAGE,
+  normalizeEmail,
 } from '../auth/dto/register.dto';
+import { takenUserField } from '../common/taken-user-field';
 import { UpdatePreferencesDto } from './dto/update-preference.dto';
 import { QueryEventDto } from '../events/dto/query-event.dto';
 
@@ -153,9 +155,11 @@ export class UsersService {
       }
     }
 
-    if (dto.email) {
+    // The DTO already does this; the lookup below only matches lowercase.
+    const email = (dto.email && normalizeEmail(dto.email)) || null;
+    if (email) {
       const [conflict] = await this.apiDb`
-        SELECT id FROM users WHERE email = ${dto.email} AND id <> ${userId}
+        SELECT id FROM users WHERE lower(email) = ${email} AND id <> ${userId}
       `;
       if (conflict) throw new ConflictException('Email already in use');
     }
@@ -164,12 +168,20 @@ export class UsersService {
       UPDATE users
       SET
         username   = COALESCE(${dto.username ?? null}, username),
-        email      = COALESCE(${dto.email ?? null}, email),
+        email      = COALESCE(${email}, email),
         section    = COALESCE(${dto.section ?? null}, section),
         updated_at = NOW()
       WHERE id = ${userId}
       RETURNING id, username, email, photo_url, section, role, created_at, updated_at
-    `;
+    `.catch((err: unknown) => {
+      // Taken by another request since the checks above.
+      const taken = takenUserField(err);
+      if (taken === 'email')
+        throw new ConflictException('Email already in use');
+      if (taken === 'username')
+        throw new ConflictException('Username already taken');
+      throw err;
+    });
     return updated;
   }
 

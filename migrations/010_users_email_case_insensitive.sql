@@ -1,0 +1,22 @@
+-- Migration: one account per email whatever its case (issue #18). The API
+-- now lowercases emails before storing or looking them up; older rows keep
+-- their capitals and are matched through lower(email), which this index also
+-- serves.
+--
+-- Run these two checks first.
+--
+-- 1. Accounts that share an email once case and spaces are ignored. If any,
+--    the owners decide which one to keep. CREATE UNIQUE INDEX fails while
+--    duplicates that differ only by case remain, and changes nothing.
+--
+--   SELECT lower(btrim(email)), count(*) FROM users GROUP BY 1 HAVING count(*) > 1;
+--
+-- 2. Emails stored with surrounding spaces. Sign-in trims what is typed, so
+--    these accounts could no longer sign in. Once check 1 is clean, trim them:
+--    UPDATE users SET email = btrim(email) WHERE email <> btrim(email);
+--
+--   SELECT id, email FROM users WHERE email <> btrim(email);
+--
+-- Safe to run more than once.
+
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_key ON users (lower(email));

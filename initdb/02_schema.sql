@@ -97,6 +97,10 @@ CREATE TABLE users (
     deletion_requested_at TIMESTAMP
 );
 
+-- One account per email whatever its case. The API stores emails lowercased;
+-- older rows may keep their capitals, so lookups compare lower(email).
+CREATE UNIQUE INDEX users_email_lower_key ON users (lower(email));
+
 -- 3. user_secret
 CREATE TABLE user_secret (
     id            INTEGER  PRIMARY KEY,

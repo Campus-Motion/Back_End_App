@@ -224,3 +224,37 @@ describe('UpdateUserDto', () => {
     },
   );
 });
+
+describe('email normalisation', () => {
+  it.each([
+    ['RegisterDto', RegisterDto, validRegister],
+    ['LoginDto', LoginDto, validLogin],
+    ['UpdateUserDto', UpdateUserDto, {}],
+  ] as const)('%s trims and lowercases the email', async (_name, dto, body) => {
+    await expect(
+      validate(dto, { ...body, email: '  Flavien.B@EPFL.ch ' }),
+    ).resolves.toMatchObject({ email: 'flavien.b@epfl.ch' });
+  });
+
+  it('rejects an email that is only spaces on login', async () => {
+    const messages = await rejectionMessages(LoginDto, {
+      ...validLogin,
+      email: '   ',
+    });
+    expect(messages).toContain('email should not be empty');
+  });
+
+  it.each([
+    ['only spaces', '   '],
+    ['a number', 123],
+  ])('rejects %s as a new email on update', async (_case, value) => {
+    const messages = await rejectionMessages(UpdateUserDto, { email: value });
+    expect(messages).toContain('email must be an email');
+  });
+
+  it('checks the 254-character limit after trimming', async () => {
+    await expect(
+      validate(RegisterDto, { ...validRegister, email: ` ${email(254)} ` }),
+    ).resolves.toBeDefined();
+  });
+});
